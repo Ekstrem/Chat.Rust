@@ -1,0 +1,18 @@
+[package]
+name = "dtf-readrepo-scylla"
+description = "Reusable async ScyllaDB read model repositories for DigiTFactory microservices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+# 1.2.0 supports the workspace MSRV (1.85). No default/TLS features are enabled.
+scylla = { version = "=1.2.0", default-features = false }
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

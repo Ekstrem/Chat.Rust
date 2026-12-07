@@ -1,0 +1,46 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dtf-seedworks",
+    "crates/dtf-seedworks-derive",
+    "crates/chat-domain",
+    "crates/chat-domain-services",
+    "crates/chat-internal-contracts",
+    "crates/chat-application",
+    "crates/dtf-eventbus-inmemory",
+    "crates/dtf-eventbus-core",
+    "crates/dtf-eventbus-kafka",
+    "crates/dtf-eventbus-postgres",
+    "crates/dtf-readrepo-postgres",
+    "crates/dtf-readrepo-redis",
+    "crates/dtf-readrepo-scylla",
+    "crates/dtf-commandrepo-postgres",
+    "crates/dtf-commandrepo-core",
+    "crates/dtf-commandrepo-mongo",
+    "crates/chat-storage",
+    "crates/chat-tests",
+    "crates/chat-api",
+    "crates/dtf-dal",
+    "crates/dtf-crosscutting",
+    "crates/dtf-testing",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Ekstrem/Chat.Rust"
+
+[workspace.dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+strip = true

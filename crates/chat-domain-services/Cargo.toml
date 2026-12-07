@@ -1,0 +1,18 @@
+[package]
+name = "chat-domain-services"
+description = "Chat aggregate orchestration: provider, notifier and event-bus adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chat-domain = { path = "../chat-domain" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

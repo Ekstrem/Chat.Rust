@@ -1,0 +1,24 @@
+[package]
+name = "dtf-eventbus-kafka"
+description = "Pure-Rust Kafka domain event bus compatible with DigiTFactory .NET"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-eventbus-core = { path = "../dtf-eventbus-core" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+rskafka = { version = "0.6.0", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

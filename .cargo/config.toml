@@ -1,0 +1,5 @@
+[term]
+color = "auto"
+
+[build]
+target-dir = "target"

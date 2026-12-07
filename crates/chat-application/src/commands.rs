@@ -1,0 +1,260 @@
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use chat_domain::{Chat, ChatAnemicModel, DomainOperationResult};
+use chat_domain_services::{AggregateCompletion, AggregateProvider};
+use dtf_seedworks::{AnemicModel, AnemicModelRepository, CommandToAggregate, RepositoryError};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::ChatOperationResult;
+
+#[derive(Debug, Error)]
+pub enum ApplicationError {
+    #[error("repository: {0}")]
+    Repository(#[from] RepositoryError),
+    #[error("command completion: {0}")]
+    Completion(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct SendMessageCommand {
+    pub correlation_token: Uuid,
+    pub product: String,
+    pub role: String,
+    pub to: String,
+    pub text: String,
+    pub attachments: Option<Vec<Uuid>>,
+    pub reply_to: Option<Uuid>,
+    pub extended_fields: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct AddAttachmentCommand {
+    pub correlation_token: Uuid,
+    pub message_id: Uuid,
+    pub attachment_id: Uuid,
+    pub role: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReadMessageCommand {
+    pub correlation_token: Uuid,
+    pub message_id: Uuid,
+    pub addressee: String,
+}
+
+/// Explicit replacement for MediatR handlers; construction wires all ports once.
+pub struct ChatCommands {
+    provider: Arc<AggregateProvider>,
+    repository: Arc<dyn AnemicModelRepository<Chat, ChatAnemicModel>>,
+}
+
+impl ChatCommands {
+    pub fn new(
+        provider: Arc<AggregateProvider>,
+        repository: Arc<dyn AnemicModelRepository<Chat, ChatAnemicModel>>,
+    ) -> Self {
+        Self {
+            provider,
+            repository,
+        }
+    }
+
+    pub async fn send_message(
+        &self,
+        request: SendMessageCommand,
+    ) -> Result<ChatOperationResult, ApplicationError> {
+        if let Some(existing) = self
+            .repository
+            .get_by_correlation_token(request.correlation_token)
+            .await?
+        {
+            return Ok(ChatOperationResult::ok(existing.id(), std::iter::empty()));
+        }
+
+        let (aggregate, completion) = self
+            .provider
+            .get_aggregate_with_completion(Uuid::new_v4())
+            .await?;
+        let (command, version_warning) = resolve_command_version(
+            aggregate.version(),
+            request.correlation_token,
+            "SendMessage",
+            &request.role,
+            0,
+        );
+        let result = aggregate.send_message(
+            &command,
+            &request.product,
+            &request.role,
+            &request.to,
+            &request.text,
+            request.attachments.as_deref(),
+            request.reply_to,
+            request.extended_fields.as_ref(),
+        );
+        self.await_completion(completion, request.correlation_token)
+            .await?;
+        Ok(map_result(result, version_warning, None))
+    }
+
+    pub async fn add_attachment(
+        &self,
+        request: AddAttachmentCommand,
+    ) -> Result<ChatOperationResult, ApplicationError> {
+        if let Some(existing) = self
+            .repository
+            .get_by_correlation_token(request.correlation_token)
+            .await?
+        {
+            return Ok(ChatOperationResult::ok(existing.id(), std::iter::empty()));
+        }
+        if self
+            .repository
+            .get_by_id(request.message_id)
+            .await?
+            .is_empty()
+        {
+            return Ok(ChatOperationResult::not_found(format!(
+                "messageId: сообщение {} не найдено",
+                request.message_id
+            )));
+        }
+        let (aggregate, completion) = self
+            .provider
+            .get_aggregate_with_completion(request.message_id)
+            .await?;
+        let (command, version_warning) = resolve_command_version(
+            aggregate.version(),
+            request.correlation_token,
+            "AddAttachment",
+            &request.role,
+            0,
+        );
+        let result = aggregate.add_attachment(&command, request.attachment_id);
+        self.await_completion(completion, request.correlation_token)
+            .await?;
+        Ok(map_result(
+            result,
+            version_warning,
+            Some(request.message_id),
+        ))
+    }
+
+    pub async fn read_message(
+        &self,
+        request: ReadMessageCommand,
+    ) -> Result<ChatOperationResult, ApplicationError> {
+        if let Some(existing) = self
+            .repository
+            .get_by_correlation_token(request.correlation_token)
+            .await?
+        {
+            return Ok(ChatOperationResult::ok(existing.id(), std::iter::empty()));
+        }
+        if self
+            .repository
+            .get_by_id(request.message_id)
+            .await?
+            .is_empty()
+        {
+            return Ok(ChatOperationResult::not_found(format!(
+                "messageId: сообщение {} не найдено",
+                request.message_id
+            )));
+        }
+        let (aggregate, completion) = self
+            .provider
+            .get_aggregate_with_completion(request.message_id)
+            .await?;
+        let (command, version_warning) = resolve_command_version(
+            aggregate.version(),
+            request.correlation_token,
+            "ReadMessage",
+            &request.addressee,
+            0,
+        );
+        let result = aggregate.read_message(&command, &request.addressee);
+        self.await_completion(completion, request.correlation_token)
+            .await?;
+        Ok(map_result(
+            result,
+            version_warning,
+            Some(request.message_id),
+        ))
+    }
+
+    async fn await_completion(
+        &self,
+        completion: AggregateCompletion,
+        correlation_token: Uuid,
+    ) -> Result<(), ApplicationError> {
+        match completion.wait().await {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                if self
+                    .repository
+                    .get_by_correlation_token(correlation_token)
+                    .await?
+                    .is_some()
+                {
+                    return Ok(());
+                }
+                Err(ApplicationError::Completion(error.to_string()))
+            }
+        }
+    }
+}
+
+fn resolve_command_version(
+    previous_version: i64,
+    correlation_token: Uuid,
+    command_name: &str,
+    subject_name: &str,
+    requested_version: i64,
+) -> (CommandToAggregate, Option<String>) {
+    let requested = if requested_version > 0 {
+        requested_version
+    } else {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock must be after Unix epoch")
+            .as_millis()
+            .try_into()
+            .unwrap_or(i64::MAX)
+    };
+    let adjusted = requested.max(previous_version.saturating_add(1));
+    let warning = (adjusted != requested).then(|| {
+        format!(
+            "version: входная метка {requested} не монотонна; использована {adjusted} (previous+1)"
+        )
+    });
+    (
+        CommandToAggregate::commit(correlation_token, command_name, subject_name, adjusted),
+        warning,
+    )
+}
+
+fn map_result(
+    result: chat_domain::ChatResult,
+    version_warning: Option<String>,
+    fallback_id: Option<Uuid>,
+) -> ChatOperationResult {
+    let mut reasons = result.reasons().to_vec();
+    if let Some(warning) = version_warning {
+        if !reasons.contains(&warning) {
+            reasons.push(warning);
+        }
+    }
+    match result.result() {
+        DomainOperationResult::Success | DomainOperationResult::WithWarnings => {
+            let id = fallback_id.unwrap_or_else(|| result.event().id);
+            ChatOperationResult::ok(id, reasons)
+        }
+        DomainOperationResult::Exception => ChatOperationResult::fail(reasons),
+    }
+}

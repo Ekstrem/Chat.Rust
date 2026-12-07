@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Chat.DomainServices"><HintPath>$(ChatNetRoot)\src\Chat.DomainServices\bin\Release\net8.0\Chat.DomainServices.dll</HintPath></Reference>
+    <Reference Include="Chat.Domain"><HintPath>$(ChatNetRoot)\src\Chat.Domain\bin\Release\net8.0\Chat.Domain.dll</HintPath></Reference>
+    <Reference Include="DigiTFactory.Libraries.SeedWorks"><HintPath>$(ChatNetRoot)\src\Chat.Api\bin\Release\net8.0\DigiTFactory.Libraries.SeedWorks.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

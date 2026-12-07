@@ -1,0 +1,8 @@
+target
+.tools
+.git
+.github
+**/bin
+**/obj
+*.user
+.env

@@ -1,0 +1,82 @@
+//! Axum transport for the Chat Single deployment profile.
+
+mod controllers;
+mod identity;
+
+use std::sync::Arc;
+
+use axum::Router;
+use chat_application::{ChatCommands, ChatQueries, ChatQueryRepository};
+use chat_domain::{Chat, ChatAnemicModel};
+use chat_domain_services::AggregateProvider;
+use chat_storage::{
+    InMemoryChatStore, MessageEventHandler, MessageEventStoreHandler, PostgresChatStore,
+};
+use dtf_eventbus_inmemory::InMemoryEventBus;
+use dtf_seedworks::{AnemicModelRepository, EventBus, EventBusConsumer};
+
+#[derive(Clone)]
+pub(crate) struct AppState {
+    commands: Arc<ChatCommands>,
+    queries: Arc<ChatQueries>,
+    bus: Arc<InMemoryEventBus<Chat>>,
+    allow_anonymous: bool,
+}
+
+/// Builds a self-contained Single API with one transactional in-memory store.
+///
+/// Durable persistence is subscribed before the read projection. Command
+/// handlers wait for projection tasks so a following HTTP read is deterministic.
+pub async fn build_single_app(allow_anonymous: bool) -> Router {
+    let store = Arc::new(InMemoryChatStore::new());
+    let bus = Arc::new(InMemoryEventBus::<Chat>::new());
+
+    bus.subscribe(Arc::new(MessageEventStoreHandler::new(store.clone())))
+        .await
+        .expect("durable in-memory subscription must succeed");
+    bus.subscribe(Arc::new(MessageEventHandler::new(store.clone())))
+        .await
+        .expect("projection in-memory subscription must succeed");
+
+    let repository: Arc<dyn AnemicModelRepository<Chat, ChatAnemicModel>> = store.clone();
+    let event_bus: Arc<dyn EventBus<Chat>> = bus.clone();
+    let provider = Arc::new(AggregateProvider::new(repository.clone(), event_bus));
+    let query_repository: Arc<dyn ChatQueryRepository> = store;
+
+    controllers::router(AppState {
+        commands: Arc::new(ChatCommands::new(provider, repository)),
+        queries: Arc::new(ChatQueries::new(query_repository)),
+        bus,
+        allow_anonymous,
+    })
+}
+
+/// Builds the same HTTP contract over PostgreSQL Event Store and Read Store.
+/// The InMemory bus is still the Single-process transport; distributed profiles
+/// plug in a different EventBus implementation without changing controllers.
+pub async fn build_postgres_app(
+    pool: sqlx::PgPool,
+    allow_anonymous: bool,
+) -> Result<Router, dtf_seedworks::RepositoryError> {
+    let store = PostgresChatStore::new(pool);
+    store.migrate().await?;
+    let bus = Arc::new(InMemoryEventBus::<Chat>::new());
+    bus.subscribe(Arc::new(store.durable_handler()))
+        .await
+        .expect("durable PostgreSQL subscription must succeed");
+    bus.subscribe(Arc::new(store.projection_handler()))
+        .await
+        .expect("projection PostgreSQL subscription must succeed");
+
+    let repository: Arc<dyn AnemicModelRepository<Chat, ChatAnemicModel>> = store.repository();
+    let event_bus: Arc<dyn EventBus<Chat>> = bus.clone();
+    let provider = Arc::new(AggregateProvider::new(repository.clone(), event_bus));
+    let query_repository: Arc<dyn ChatQueryRepository> = Arc::new(store.read_store().clone());
+
+    Ok(controllers::router(AppState {
+        commands: Arc::new(ChatCommands::new(provider, repository)),
+        queries: Arc::new(ChatQueries::new(query_repository)),
+        bus,
+        allow_anonymous,
+    }))
+}

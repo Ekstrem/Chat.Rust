@@ -1,0 +1,22 @@
+[package]
+name = "chat-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+chat-application = { path = "../chat-application" }
+chat-domain = { path = "../chat-domain" }
+chat-domain-services = { path = "../chat-domain-services" }
+chat-internal-contracts = { path = "../chat-internal-contracts" }
+chat-storage = { path = "../chat-storage" }
+dtf-eventbus-inmemory = { path = "../dtf-eventbus-inmemory" }
+dtf-eventbus-kafka = { path = "../dtf-eventbus-kafka" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-testing = { path = "../dtf-testing" }
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json"] }
+tokio.workspace = true
+uuid.workspace = true

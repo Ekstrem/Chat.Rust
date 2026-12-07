@@ -1,0 +1,78 @@
+mod messages;
+
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde::Serialize;
+use serde_json::json;
+
+use crate::AppState;
+
+pub(crate) fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/messages/send", post(messages::send))
+        .route("/messages/{id}/attachments", post(messages::add_attachment))
+        .route("/messages/{id}/read", post(messages::read_message))
+        .route("/messages/inbox", get(messages::inbox))
+        .route("/messages/read-cursor", get(messages::read_cursor))
+        .route("/messages/recent", get(messages::recent))
+        .route("/messages/search", get(messages::search))
+        .route("/messages/last-timestamp", get(messages::last_timestamp))
+        .route("/health", get(health))
+        .with_state(state)
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok" }))
+}
+
+#[derive(Debug)]
+pub(crate) struct ApiError {
+    status: StatusCode,
+    reasons: Vec<String>,
+}
+
+impl ApiError {
+    pub(crate) fn bad_request(reason: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, reason)
+    }
+
+    pub(crate) fn unauthorized(reason: impl Into<String>) -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, reason)
+    }
+
+    pub(crate) fn forbidden(reason: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, reason)
+    }
+
+    pub(crate) fn internal(error: impl std::fmt::Display) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+    }
+
+    fn new(status: StatusCode, reason: impl Into<String>) -> Self {
+        Self {
+            status,
+            reasons: vec![reason.into()],
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorResponse {
+    reasons: Vec<String>,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            Json(ErrorResponse {
+                reasons: self.reasons,
+            }),
+        )
+            .into_response()
+    }
+}

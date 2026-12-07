@@ -1,0 +1,18 @@
+[package]
+name = "dtf-eventbus-inmemory"
+description = "In-memory domain event bus for DigiTFactory microservices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+uuid.workspace = true

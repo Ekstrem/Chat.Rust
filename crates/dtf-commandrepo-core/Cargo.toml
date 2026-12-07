@@ -1,0 +1,20 @@
+[package]
+name = "dtf-commandrepo-core"
+description = "Storage-neutral event records and full event-sourcing replay for DigiTFactory SeedWorks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

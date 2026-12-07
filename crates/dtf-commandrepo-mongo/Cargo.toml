@@ -1,0 +1,29 @@
+[package]
+name = "dtf-commandrepo-mongo"
+description = "MongoDB full event-sourcing command repository for DigiTFactory SeedWorks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-commandrepo-core = { path = "../dtf-commandrepo-core" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+bson = { version = "=2.15.0", default-features = false, features = ["uuid-1", "chrono-0_4"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# Latest drivers require Rust 1.88, and 3.x mandates a TLS backend. The 2.x line
+# supports this workspace's MSRV and plain Tokio connections without a TLS feature.
+mongodb = { version = "=2.8.2", default-features = false, features = ["tokio-runtime", "bson-uuid-1", "bson-chrono-0_4"] }
+serde.workspace = true
+# Pin the last compatible release used by bson; time 0.3.46+ requires Rust 1.88.
+time = { version = "=0.3.45", default-features = false, features = ["std", "formatting", "parsing", "macros", "large-dates"] }
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tokio.workspace = true

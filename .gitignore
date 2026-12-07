@@ -1,0 +1,6 @@
+/target/
+/.tools/
+.env
+*.rs.bk
+**/bin/
+**/obj/

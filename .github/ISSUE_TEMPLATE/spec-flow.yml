@@ -1,0 +1,41 @@
+name: Spec-flow task
+description: DDD/CEQRS library or microservice change
+title: "[Rust] "
+labels: [kind/feature]
+body:
+  - type: input
+    id: phase
+    attributes:
+      label: Phase / Epic
+      placeholder: "A5 / SeedWorks operation builder"
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec
+      description: Observable behavior, source .NET file and acceptance criteria.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: Traits/crates, compatibility constraints and alternatives.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - [ ] Unit / characterization tests
+        - [ ] cargo fmt --check
+        - [ ] cargo clippy -D warnings
+        - [ ] cargo build / test
+        - [ ] Integration / Rebuild if applicable
+  - type: textarea
+    id: limitations
+    attributes:
+      label: Known limitations
+      description: Do not hide unimplemented adapters or protocol differences.

@@ -1,0 +1,16 @@
+[package]
+name = "dtf-eventbus-core"
+description = "Shared DigiTFactory domain-event wire envelope and VO compatibility mapping"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+dtf-seedworks = { path = "../dtf-seedworks" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

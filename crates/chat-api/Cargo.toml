@@ -1,0 +1,28 @@
+[package]
+name = "chat-api"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Ekstrem/Chat.Rust"
+description = "Axum HTTP API and Single-profile executable for Chat"
+
+[dependencies]
+axum = "0.8"
+chat-application = { path = "../chat-application" }
+chat-domain = { path = "../chat-domain" }
+chat-domain-services = { path = "../chat-domain-services" }
+chat-storage = { path = "../chat-storage" }
+dtf-eventbus-inmemory = { path = "../dtf-eventbus-inmemory" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,6 @@
+# DTF async boundary rule replacing the corresponding .NET resilience analyzer.
+# Runtime::block_on entries are intentionally not configured: current clippy
+# reports false positives on ordinary `.await` in async tests for this target.
+disallowed-methods = [
+    { path = "std::thread::sleep", reason = "Use tokio::time::sleep in async code" },
+]

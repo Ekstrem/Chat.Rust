@@ -1,0 +1,17 @@
+[package]
+name = "chat-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chat-domain = { path = "../chat-domain" }
+chat-domain-services = { path = "../chat-domain-services" }
+chat-internal-contracts = { path = "../chat-internal-contracts" }
+dtf-seedworks = { path = "../dtf-seedworks" }
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

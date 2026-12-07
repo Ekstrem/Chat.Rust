@@ -1,0 +1,68 @@
+name: Chat.Rust CI
+
+on:
+  push:
+    branches: [main, dev*]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    env:
+      DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: PostgreSQL Event Store integration
+        run: cargo test -p dtf-commandrepo-postgres --test postgres --locked -- --ignored
+      - name: PostgreSQL Outbox integration
+        run: cargo test -p dtf-eventbus-postgres --test postgres --locked -- --ignored
+      - name: PostgreSQL Read Store integration
+        run: cargo test -p dtf-readrepo-postgres --test postgres --locked -- --ignored
+      - name: PostgreSQL Chat lifecycle and .NET compatibility
+        run: cargo test -p chat-tests --test postgres_lifecycle --test dotnet_event_store_compat --locked -- --ignored
+      - name: PostgreSQL HTTP API integration
+        run: cargo test -p chat-api --test http_api --locked -- --ignored
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t chat-rust:${{ github.sha }} .
+      - name: Smoke test container
+        run: |
+          docker run -d --name chat-rust -p 18080:8080 -e CHAT_ALLOW_ANONYMOUS=true chat-rust:${{ github.sha }}
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:18080/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs chat-rust
+          exit 1

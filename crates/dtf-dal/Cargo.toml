@@ -1,0 +1,16 @@
+[package]
+name = "dtf-dal"
+description = "Paging, transaction and unit-of-work primitives for DigiTFactory adapters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+dtf-seedworks = { path = "../dtf-seedworks" }
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

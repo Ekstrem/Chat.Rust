@@ -1,0 +1,17 @@
+[package]
+name = "dtf-readrepo-postgres"
+description = "Reusable sqlx PostgreSQL read model repositories for DigiTFactory microservices"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-seedworks = { path = "../dtf-seedworks" }
+async-trait.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json"] }
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

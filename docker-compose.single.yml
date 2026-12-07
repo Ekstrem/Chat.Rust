@@ -1,0 +1,31 @@
+# Local Single profile: one Rust process + disposable PostgreSQL.
+# The credentials below are development-only and are not production secrets.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: chat_dev
+      POSTGRES_DB: chat
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chat"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - chat-rust-pg:/var/lib/postgresql/data
+
+  chat:
+    build: .
+    environment:
+      CHAT_LISTEN_ADDR: 0.0.0.0:8080
+      CHAT_ALLOW_ANONYMOUS: "true"
+      CHAT_POSTGRES_URL: postgres://postgres:chat_dev@postgres:5432/chat?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+volumes:
+  chat-rust-pg:

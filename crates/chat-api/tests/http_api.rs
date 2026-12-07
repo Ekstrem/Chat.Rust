@@ -1,0 +1,323 @@
+use axum::{
+    body::Body,
+    http::{header, Method, Request, StatusCode},
+    Router,
+};
+use chat_api::{build_postgres_app, build_single_app};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn send_inbox_and_read_cursor_use_the_camel_case_http_contract() {
+    let app = build_single_app(true).await;
+
+    let (health_status, health) = json_call(&app, get("/health")).await;
+    assert_eq!(health_status, StatusCode::OK);
+    assert_eq!(health["status"], "ok");
+
+    let cursor_uri = "/messages/read-cursor?role=%40DO&product=Chat";
+    let (initial_status, initial_cursor) = json_call(&app, get(cursor_uri)).await;
+    assert_eq!(initial_status, StatusCode::OK);
+    assert_eq!(initial_cursor["lastReadAt"], Value::Null);
+
+    let (send_status, sent) = json_call(&app, post("/messages/send", send_body("hello"))).await;
+    assert_eq!(send_status, StatusCode::OK);
+    assert_eq!(sent["success"], true);
+    let message_id = sent["messageId"].as_str().expect("camelCase messageId");
+    assert_ne!(Uuid::parse_str(message_id).unwrap(), Uuid::nil());
+
+    let (inbox_status, inbox) =
+        json_call(&app, get("/messages/inbox?role=%40DO&product=Chat")).await;
+    assert_eq!(inbox_status, StatusCode::OK);
+    assert_eq!(inbox["role"], "@DO");
+    assert_eq!(inbox["product"], "Chat");
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox["messages"][0]["messageId"], message_id);
+    assert_eq!(inbox["messages"][0]["text"], "hello");
+    let read_up_to = inbox["readUpTo"].as_i64().unwrap();
+    assert!(read_up_to > 0);
+
+    let (cursor_status, cursor) = json_call(&app, get(cursor_uri)).await;
+    assert_eq!(cursor_status, StatusCode::OK);
+    assert_eq!(cursor["lastReadAt"], read_up_to);
+    assert_eq!(cursor["role"], "@DO");
+    assert_eq!(cursor["product"], "Chat");
+
+    // ReadCursor itself does not move the cursor, while Inbox does.
+    let (_, cursor_again) = json_call(&app, get(cursor_uri)).await;
+    assert_eq!(cursor_again, cursor);
+    let (_, second_inbox) = json_call(&app, get("/messages/inbox?role=%40DO&product=Chat")).await;
+    assert!(second_inbox["messages"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn attachment_read_and_feed_routes_wait_for_the_single_projection() {
+    let app = build_single_app(true).await;
+    let (_, sent) = json_call(&app, post("/messages/send", send_body("projected"))).await;
+    let message_id = sent["messageId"].as_str().unwrap();
+    let attachment_id = Uuid::new_v4();
+
+    let (attachment_status, attachment) = json_call(
+        &app,
+        post(
+            &format!("/messages/{message_id}/attachments"),
+            json!({
+                "correlationToken": Uuid::new_v4(),
+                "attachmentId": attachment_id,
+                "role": "@BE"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(attachment_status, StatusCode::OK);
+    assert_eq!(attachment["success"], true);
+
+    let (read_status, read) = json_call(
+        &app,
+        post(
+            &format!("/messages/{message_id}/read"),
+            json!({
+                "correlationToken": Uuid::new_v4(),
+                "addressee": "@DO"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(read_status, StatusCode::OK);
+    assert_eq!(read["success"], true);
+
+    let (search_status, found) = json_call(
+        &app,
+        get("/messages/search?text=project&to=%40DO%40Chat&product=Chat&limit=100"),
+    )
+    .await;
+    assert_eq!(search_status, StatusCode::OK);
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["attachments"][0], attachment_id.to_string());
+    assert_eq!(found[0]["readReceipts"].as_array().unwrap().len(), 1);
+
+    let (recent_status, recent) =
+        json_call(&app, get("/messages/recent?since=0&limit=200&product=Chat")).await;
+    assert_eq!(recent_status, StatusCode::OK);
+    assert_eq!(recent["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(recent["messages"][0]["messageId"], message_id);
+
+    let (timestamp_status, timestamp) = json_call(&app, get("/messages/last-timestamp")).await;
+    assert_eq!(timestamp_status, StatusCode::OK);
+    assert!(timestamp.as_i64().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn malformed_and_missing_inputs_return_400() {
+    let app = build_single_app(true).await;
+
+    let mut missing_token = send_body("missing token");
+    missing_token
+        .as_object_mut()
+        .unwrap()
+        .remove("correlationToken");
+    let (status, body) = json_call(&app, post("/messages/send", missing_token)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["success"], false);
+    assert!(body["reasons"][0]
+        .as_str()
+        .unwrap()
+        .contains("correlationToken"));
+
+    let (status, _) = json_call(
+        &app,
+        post(
+            "/messages/send",
+            json!({
+                "correlationToken": Uuid::nil(),
+                "product": "Chat",
+                "role": "@BE",
+                "to": "@DO",
+                "text": "nil token"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = json_call(&app, post("/messages/send", send_body("   "))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["success"], false);
+    assert!(!body["reasons"].as_array().unwrap().is_empty());
+
+    let (status, body) = json_call(&app, get("/messages/inbox")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["reasons"][0].as_str().unwrap().contains("role"));
+
+    let (status, body) = json_call(&app, get("/messages/inbox?role=%40DO")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["reasons"][0].as_str().unwrap().contains("product"));
+
+    let (status, _) = json_call(&app, get("/messages/read-cursor?role=%20%20&product=Chat")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let malformed = Request::builder()
+        .method(Method::POST)
+        .uri("/messages/send")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{\"product\":"))
+        .unwrap();
+    let (status, _) = json_call(&app, malformed).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = json_call(&app, get("/messages/scan-secrets")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn missing_message_commands_return_404_with_operation_result() {
+    let app = build_single_app(true).await;
+    let message_id = Uuid::new_v4();
+
+    let (read_status, read) = json_call(
+        &app,
+        post(
+            &format!("/messages/{message_id}/read"),
+            json!({
+                "correlationToken": Uuid::new_v4(),
+                "addressee": "@DO"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(read_status, StatusCode::NOT_FOUND);
+    assert_eq!(read["success"], false);
+
+    let (attachment_status, attachment) = json_call(
+        &app,
+        post(
+            &format!("/messages/{message_id}/attachments"),
+            json!({
+                "correlationToken": Uuid::new_v4(),
+                "attachmentId": Uuid::new_v4(),
+                "role": "@BE"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(attachment_status, StatusCode::NOT_FOUND);
+    assert_eq!(attachment["success"], false);
+}
+
+#[tokio::test]
+async fn required_header_identity_enforces_self_checks() {
+    let app = build_single_app(false).await;
+
+    let (health_status, _) = json_call(&app, get("/health")).await;
+    assert_eq!(health_status, StatusCode::OK);
+
+    let (anonymous_status, _) =
+        json_call(&app, get("/messages/inbox?role=%40BE&product=Chat")).await;
+    assert_eq!(anonymous_status, StatusCode::UNAUTHORIZED);
+
+    let foreign = identified(post("/messages/send", send_body("foreign")), "Chat", "@AR");
+    let (foreign_status, _) = json_call(&app, foreign).await;
+    assert_eq!(foreign_status, StatusCode::FORBIDDEN);
+
+    let own = identified(post("/messages/send", send_body("own")), "Chat", "@BE");
+    let (own_status, _) = json_call(&app, own).await;
+    assert_eq!(own_status, StatusCode::OK);
+
+    let foreign_product = identified(get("/messages/recent?product=Other"), "Chat", "@BE");
+    let (foreign_product_status, _) = json_call(&app, foreign_product).await;
+    assert_eq!(foreign_product_status, StatusCode::FORBIDDEN);
+
+    let own_inbox = identified(
+        get("/messages/inbox?role=%40DO&product=Chat"),
+        "Chat",
+        "@DO",
+    );
+    let (inbox_status, inbox) = json_call(&app, own_inbox).await;
+    assert_eq!(inbox_status, StatusCode::OK);
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
+async fn postgres_backend_serves_the_same_http_contract() {
+    let url = std::env::var("DTF_TEST_POSTGRES")
+        .expect("set DTF_TEST_POSTGRES for the explicit PostgreSQL API test");
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let app = build_postgres_app(pool, true).await.unwrap();
+    let text = format!("postgres-api-{}", Uuid::new_v4().simple());
+
+    let (send_status, sent) = json_call(&app, post("/messages/send", send_body(&text))).await;
+    assert_eq!(send_status, StatusCode::OK);
+    let message_id = sent["messageId"].as_str().unwrap();
+
+    let (search_status, found) = json_call(
+        &app,
+        get(&format!(
+            "/messages/search?text={text}&product=Chat&limit=100"
+        )),
+    )
+    .await;
+    assert_eq!(search_status, StatusCode::OK);
+    let found = found.as_array().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["id"], message_id);
+}
+
+fn send_body(text: &str) -> Value {
+    json!({
+        "correlationToken": Uuid::new_v4(),
+        "product": "Chat",
+        "role": "@BE",
+        "to": "@DO",
+        "text": text,
+        "attachments": [],
+        "replyTo": null,
+        "extendedFields": {}
+    })
+}
+
+fn get(uri: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+fn post(uri: &str, body: Value) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(serde_json::to_vec(&body).unwrap()))
+        .unwrap()
+}
+
+fn identified(request: Request<Body>, product: &str, role: &str) -> Request<Body> {
+    let (mut parts, body) = request.into_parts();
+    parts
+        .headers
+        .insert("x-chat-product", product.parse().unwrap());
+    parts.headers.insert("x-chat-role", role.parse().unwrap());
+    Request::from_parts(parts, body)
+}
+
+async fn json_call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("HTTP body collection")
+        .to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).expect("JSON response body")
+    };
+    (status, body)
+}
