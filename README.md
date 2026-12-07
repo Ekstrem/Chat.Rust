@@ -1,25 +1,54 @@
 # Chat.Rust
 
-Event-driven Chat microservice on Rust, built around DigiTFactory DDD/Event Sourcing/CEQRS
-primitives. The reference behavior is the current .NET Chat implementation; the Journal
-fluent `AggregateOperation` style is used for business-operation validation.
+Event-driven Chat microservice on Rust, built around **DigiTFactory** DDD /
+Event Sourcing / CEQRS primitives. The reference behavior is the current .NET
+Chat implementation; the Journal fluent `AggregateOperation` style is used for
+business-operation validation.
 
-## Workspace
+[![ci](https://github.com/Ekstrem/Chat.Rust/actions/workflows/ci.yml/badge.svg)](https://github.com/Ekstrem/Chat.Rust/actions/workflows/ci.yml)
 
-- `dtf-seedworks` + `dtf-seedworks-derive` — reusable DDD/CEQRS kernel.
-- `chat-domain` — Message aggregate, immutable VOs, invariants and state transitions.
-- `chat-domain-services` — AggregateProvider, Notifier, BusAdapter and VO registry.
-- `chat-application` — command/query services and read-side ports.
-- `chat-storage` — InMemory/PostgreSQL Event Store, replay, transactional projections and Rebuild.
-- `dtf-commandrepo-postgres`, `dtf-readrepo-postgres` — reusable persistence adapters.
-- `dtf-commandrepo-core`, `dtf-commandrepo-mongo` — storage-neutral replay and MongoDB Event Store.
-- `dtf-eventbus-inmemory` — durable-first async event dispatch.
-- `dtf-eventbus-core`, `dtf-eventbus-kafka`, `dtf-eventbus-postgres` — shared envelope,
-  Kafka transport and transactional PostgreSQL Outbox.
-- `dtf-readrepo-redis`, `dtf-readrepo-scylla`, `dtf-crosscutting`, `dtf-dal`,
-  `dtf-testing` — supporting libraries.
-- `chat-api` — Axum HTTP host (Single profile).
-- `chat-tests` — end-to-end executable scenarios.
+## Quick start
+
+```bash
+# InMemory (no database needed)
+cargo run -p chat-api
+curl http://127.0.0.1:8080/health
+
+# With PostgreSQL Event Store + Read Store
+env CHAT_POSTGRES_URL=postgres://localhost:5432/chat \
+  cargo run -p chat-api
+
+# Docker Compose (app + PostgreSQL)
+docker compose -f docker-compose.single.yml up --build
+```
+
+## HTTP API (Single profile)
+
+| Method | URI | Description |
+|--------|-----|-------------|
+| `POST` | `/messages/send` | Create a message |
+| `POST` | `/messages/{id}/attachments` | Add an attachment |
+| `POST` | `/messages/{id}/read` | Mark a message read |
+| `GET` | `/messages/inbox?role=…&product=…` | Read inbox |
+| `GET` | `/messages/read-cursor?role=…&product=…` | Read cursor |
+| `GET` | `/messages/recent?since=…&limit=…&product=…` | Recent messages |
+| `GET` | `/messages/search?text=…&to=…&from=…&product=…&limit=…` | Search messages |
+| `GET` | `/messages/last-timestamp` | Last timestamp |
+| `GET` | `/health` | Health check |
+
+All request/response fields use **camelCase**. Command results return 200 (success),
+400 (failure) or 404 (not found). Authorization is header-based (`x-chat-product`,
+`x-chat-role`); set `CHAT_ALLOW_ANONYMOUS=true` for local development.
+
+Example send → inbox:
+
+```bash
+curl -s -XPOST http://127.0.0.1:8080/messages/send \
+  -H 'Content-Type: application/json' \
+  -d '{"correlationToken":"'"$(uuidgen)"'","product":"Chat","role":"@BE","to":"@DO","text":"hello"}'
+
+curl -s http://127.0.0.1:8080/messages/inbox?role=%40DO\&product=Chat
+```
 
 ## Verify
 
@@ -29,24 +58,79 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-## Run
+Explicit PostgreSQL integration tests use `DTF_TEST_POSTGRES`; when run with
+`--ignored`, missing or unavailable PostgreSQL **fails** instead of silently
+skipping:
 
 ```bash
-cargo run -p chat-api
-# GET http://127.0.0.1:8080/health
+env DTF_TEST_POSTGRES=postgres://localhost:5432/postgres?sslmode=disable \
+  cargo test -p dtf-commandrepo-postgres --test postgres -- --ignored
 ```
 
-Environment: `CHAT_LISTEN_ADDR` (default `127.0.0.1:8080`) and
-`CHAT_ALLOW_ANONYMOUS` (default `true` for local development).
-Set `CHAT_POSTGRES_URL` to use PostgreSQL Event Store + Read Store; migrations run at startup.
-Without it the process uses the transactional InMemory backend.
+## Workspace
 
-```bash
-docker compose -f docker-compose.single.yml up --build
-```
+| Crate | Purpose | Readiness |
+|-------|---------|-----------|
+| `dtf-seedworks` + `derive` | DDD/CEQRS kernel — derives, invariants, events, repos | ✅ production |
+| `chat-domain` | Message aggregate, immutable VOs, invariants, state machine | ✅ production |
+| `chat-domain-services` | AggregateProvider, Notifier, BusAdapter, VO registry | ✅ production |
+| `chat-application` | Command/query services, read-side ports | ✅ production |
+| `chat-storage` | InMemory + PostgreSQL Event Store, replay, projections, Rebuild | ✅ production |
+| `dtf-commandrepo-postgres` | PostgreSQL Event Store | ✅ production |
+| `dtf-readrepo-postgres` | PostgreSQL Read Store | ✅ production |
+| `dtf-commandrepo-core` | Storage-neutral records, replay, repository | ✅ production |
+| `dtf-commandrepo-mongo` | MongoDB Event Store | ⚠️ experimental |
+| `dtf-eventbus-inmemory` | Durable-first async event dispatch | ✅ production |
+| `dtf-eventbus-core` | Shared .NET-compatible wire envelope | ✅ production |
+| `dtf-eventbus-kafka` | Kafka transport (rskafka, per-partition) | ⚠️ experimental |
+| `dtf-eventbus-postgres` | PostgreSQL Outbox (`FOR UPDATE SKIP LOCKED`) | ✅ production |
+| `dtf-readrepo-redis` | Redis Read Store | ⚠️ experimental |
+| `dtf-readrepo-scylla` | ScyllaDB Read Store | ⚠️ experimental |
+| `dtf-crosscutting` | Health checks, async retry/backoff, HTTP client, config | ✅ production |
+| `dtf-dal` | Paging, transaction/unit-of-work contracts | ✅ production |
+| `dtf-testing` | Coverage manifests, rebuild/idempotency assertions | ✅ production |
+| `chat-api` | Axum HTTP host (Single profile) | ✅ production |
+| `chat-tests` | Executable end-to-end scenarios | ✅ production |
 
-Explicit integration tests use `DTF_TEST_POSTGRES`; when selected with `--ignored`, missing or
-unavailable PostgreSQL fails instead of silently skipping.
+## Environment variables
 
-See [architecture](docs/architecture.md), [.NET compatibility](docs/dotnet-compatibility.md)
-and [implementation status](docs/implementation-status.md).
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CHAT_LISTEN_ADDR` | `127.0.0.1:8080` | HTTP listen address |
+| `CHAT_ALLOW_ANONYMOUS` | `true` | Bypass header identity checks |
+| `CHAT_POSTGRES_URL` | *(none)* | PostgreSQL connection; omit for InMemory backend |
+
+Integration test variables (explicit `--ignored` runs):
+
+| Variable | Crate |
+|----------|-------|
+| `DTF_TEST_POSTGRES` | `dtf-commandrepo-postgres`, `dtf-readrepo-postgres`, `dtf-eventbus-postgres`, `chat-tests`, `chat-api` |
+| `DTF_TEST_KAFKA` | `dtf-eventbus-kafka` |
+| `DTF_TEST_REDIS` | `dtf-readrepo-redis` |
+| `DTF_TEST_SCYLLA` | `dtf-readrepo-scylla` |
+| `DTF_TEST_MONGO` | `dtf-commandrepo-mongo` |
+
+## .NET compatibility
+
+- Event Store envelope: `[{key,type,payload}]` with stable VO aliases.
+- Kafka/Postgres transport: flat camelCase DTO with raw dictionary
+  `changedValueObjectsJson`.
+- Both .NET→Rust and Rust→.NET envelope probes pass against the actual
+  .NET serializers. See [docs/dotnet-compatibility.md](docs/dotnet-compatibility.md).
+- A runtime-VO payload fix in .NET `EventBus.Kafka` and `EventBus.Postgres`
+  is required for production; see the `.NET Libraries` commit `e41d773`.
+
+## Contributing
+
+- Every spec task uses `Spec → Design → Implementation → Review → Done`.
+- Issue template: `.github/ISSUE_TEMPLATE/spec-flow.yml`.
+- Pull request template: `.github/pull_request_template.md`.
+- CI runs `fmt`, `clippy -D warnings`, `build`, `test`, and PostgreSQL
+  integration on every commit.
+
+Report experimental adapter status truthfully: don't claim a live run
+you haven't executed.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
