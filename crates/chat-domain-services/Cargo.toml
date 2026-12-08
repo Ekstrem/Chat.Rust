@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 chat-domain = { path = "../chat-domain" }
-dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-seedworks.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true

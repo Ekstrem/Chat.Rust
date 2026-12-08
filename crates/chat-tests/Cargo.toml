@@ -12,10 +12,10 @@ chat-domain = { path = "../chat-domain" }
 chat-domain-services = { path = "../chat-domain-services" }
 chat-internal-contracts = { path = "../chat-internal-contracts" }
 chat-storage = { path = "../chat-storage" }
-dtf-eventbus-inmemory = { path = "../dtf-eventbus-inmemory" }
-dtf-eventbus-kafka = { path = "../dtf-eventbus-kafka" }
-dtf-seedworks = { path = "../dtf-seedworks" }
-dtf-testing = { path = "../dtf-testing" }
+dtf-eventbus-inmemory.workspace = true
+dtf-eventbus-kafka.workspace = true
+dtf-seedworks.workspace = true
+dtf-testing.workspace = true
 serde_json.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json"] }
 tokio.workspace = true

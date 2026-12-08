@@ -11,7 +11,7 @@ async-trait.workspace = true
 chat-domain = { path = "../chat-domain" }
 chat-domain-services = { path = "../chat-domain-services" }
 chat-internal-contracts = { path = "../chat-internal-contracts" }
-dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-seedworks.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

@@ -5,7 +5,7 @@ use dtf_eventbus_kafka::DomainEventEnvelope;
 #[test]
 fn actual_dotnet_kafka_envelope_restores_chat_domain_types() {
     let envelope = DomainEventEnvelope::from_json(include_str!(
-        "../../dtf-eventbus-kafka/tests/golden/dotnet-domain-event.json"
+        "../../../../DigiTFactory.Rust.Libraries/crates/dtf-eventbus-kafka/tests/golden/dotnet-domain-event.json"
     ))
     .unwrap();
     let event = envelope

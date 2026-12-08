@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 chat-domain = { path = "../chat-domain" }
-dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-seedworks.workspace = true
 md5 = "0.8"
 serde.workspace = true
 uuid.workspace = true

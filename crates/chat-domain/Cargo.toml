@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-seedworks.workspace = true
 serde.workspace = true
 uuid.workspace = true
 regex = "1"

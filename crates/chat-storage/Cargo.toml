@@ -13,9 +13,9 @@ chat-domain = { path = "../chat-domain" }
 chat-domain-services = { path = "../chat-domain-services" }
 chat-internal-contracts = { path = "../chat-internal-contracts" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-dtf-seedworks = { path = "../dtf-seedworks" }
-dtf-readrepo-postgres = { path = "../dtf-readrepo-postgres" }
-dtf-commandrepo-postgres = { path = "../dtf-commandrepo-postgres" }
+dtf-seedworks.workspace = true
+dtf-readrepo-postgres.workspace = true
+dtf-commandrepo-postgres.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 tokio.workspace = true
 uuid.workspace = true

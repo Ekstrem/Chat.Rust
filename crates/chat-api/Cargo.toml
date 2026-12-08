@@ -13,8 +13,8 @@ chat-application = { path = "../chat-application" }
 chat-domain = { path = "../chat-domain" }
 chat-domain-services = { path = "../chat-domain-services" }
 chat-storage = { path = "../chat-storage" }
-dtf-eventbus-inmemory = { path = "../dtf-eventbus-inmemory" }
-dtf-seedworks = { path = "../dtf-seedworks" }
+dtf-eventbus-inmemory.workspace = true
+dtf-seedworks.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
