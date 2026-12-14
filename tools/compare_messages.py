@@ -265,6 +265,24 @@ def concurrent_retry(connections, base, jwt, payload, stream):
     return 200, dict(requests=requests, successResponses=len(statuses), uniqueMessageIds=len(ids), domainEvents=1, journalRows=1)
 
 
+def verify_addressed_pointers(read_db, base, jwt, payload, stream, expected):
+    with request(base, stream, jwt) as notifications:
+        code, reply = result(base, "/messages/send", jwt, payload)
+        assert code == 200 and reply["success"], (code, reply)
+        pointers = [event(notifications) for _ in expected]
+    actual = sorted(pointer["to"] for pointer in pointers)
+    assert actual == sorted(expected), (actual, expected)
+    ids = {pointer["eventId"] for pointer in pointers}
+    assert len(ids) == len(expected)
+    assert sorted(ids) == sorted(journal_ids(read_db, payload["correlationToken"]))
+    for pointer in pointers:
+        assert pointer["messageId"] == reply["messageId"]
+        assert pointer["correlationId"] == payload["correlationToken"]
+        assert pointer["product"] == payload["product"]
+        assert "text" not in pointer
+    return code, dict(journalRows=len(ids), destinations=actual, senderProduct=payload["product"])
+
+
 def compare(access, dotnet, rust, machine, fault_connections=None):
     source, peer, role = "Chat", "Peer", "@BE"
     target = f"@DO@{peer}"
@@ -409,6 +427,25 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
             reject_journal_append(psql, base, author, fixture)
             for psql, base in zip(fault_connections, endpoints, strict=True)
         ))
+
+    if fault_connections:
+        second_target = "@TE@Third"
+        for destination in (second_target, peer):
+            grant(access, owner, "write", "grant", source, role, destination)
+            until(lambda: verdict(access, machine, "write", source, role, destination),
+                  f"write grant projected for {destination}")
+        multiple = command(to=f"{target} + {second_target} + {target}", text="Fixture: multiple recipients")
+        broadcast = command(to=f"ALL@{peer}", text="Fixture: product broadcast")
+        for name, payload, expected in (
+            ("multi_recipient_pointer_dedup", multiple, [target, second_target]),
+            ("all_product_marker", broadcast, [f"ALL@{peer}"]),
+        ):
+            record(name, *(verify_addressed_pointers(connections[1], base, author, payload, stream, expected)
+                           for connections, base in zip(fault_connections, endpoints, strict=True)))
+        # The product grant also permits its individual roles. Remove it first
+        # so the explicit role-revoke check below remains meaningful.
+        grant(access, owner, "write", "revoke", source, role, peer)
+        until(lambda: not verdict(access, machine, "write", source, role, peer), "product write revoke projected")
 
     grant(access, owner, "write", "revoke", source, role, target)
     until(lambda: not verdict(access, machine, "write", source, role, target), "write revoke projected")
