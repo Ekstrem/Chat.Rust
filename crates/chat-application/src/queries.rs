@@ -10,11 +10,13 @@ use dtf_seedworks::RepositoryError;
 /// Read-side port. No domain or Event Store access is exposed to query handlers.
 #[async_trait]
 pub trait ChatQueryRepository: Send + Sync {
-    async fn inbox_rows(
+    /// Unread rows and the pre-cursor watermark from one Read Store snapshot.
+    async fn inbox_page(
         &self,
         role: &str,
         product: Option<&str>,
-    ) -> Result<Vec<InboxRowReadModel>, RepositoryError>;
+        since: Option<i64>,
+    ) -> Result<InboxPage, RepositoryError>;
 
     async fn cursor(
         &self,
@@ -37,6 +39,12 @@ pub trait ChatQueryRepository: Send + Sync {
     ) -> Result<Vec<MessageReadModel>, RepositoryError>;
 
     async fn last_timestamp(&self) -> Result<i64, RepositoryError>;
+}
+
+#[derive(Debug, Default)]
+pub struct InboxPage {
+    pub store_version: i64,
+    pub unread: Vec<InboxRowReadModel>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -67,13 +75,13 @@ impl ChatQueries {
         let product_key = normalized_product.unwrap_or("");
         let cursor = self.repository.cursor(role, product_key).await?;
         let since = cursor.as_ref().and_then(|row| row.last_read_at);
-        let base = self.repository.inbox_rows(role, normalized_product).await?;
-        let store_version = base.iter().map(|row| row.version).max().unwrap_or(0);
-
-        let mut rows = base
-            .into_iter()
-            .filter(|row| since.is_none_or(|cursor| row.timestamp > cursor))
-            .collect::<Vec<_>>();
+        let InboxPage {
+            store_version,
+            unread: mut rows,
+        } = self
+            .repository
+            .inbox_page(role, normalized_product, since)
+            .await?;
         rows.sort_by_key(|row| row.timestamp);
         let read_up_to = rows
             .iter()

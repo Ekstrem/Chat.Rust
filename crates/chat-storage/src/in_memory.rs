@@ -4,7 +4,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chat_application::{ChatQueryRepository, SearchQuery};
+use chat_application::{ChatQueryRepository, InboxPage, SearchQuery};
 use chat_domain::{Chat, ChatAnemicModel, DomainOperationResult};
 use chat_internal_contracts::{
     deterministic_id, InboxRowReadModel, LastReadReadModel, MessageReadModel,
@@ -241,22 +241,27 @@ impl AnemicModelRepository<Chat, ChatAnemicModel> for InMemoryChatStore {
 
 #[async_trait]
 impl ChatQueryRepository for InMemoryChatStore {
-    async fn inbox_rows(
+    async fn inbox_page(
         &self,
         role: &str,
         product: Option<&str>,
-    ) -> Result<Vec<InboxRowReadModel>, RepositoryError> {
+        since: Option<i64>,
+    ) -> Result<InboxPage, RepositoryError> {
         let state = self.state.read().expect("store lock");
-        Ok(state
-            .inbox
-            .values()
-            .filter(|row| {
-                row.role == role
-                    || (product.is_some() && row.role == "ALL" && row.product.as_deref() == product)
-            })
-            .filter(|row| product.is_none_or(|product| row.product.as_deref() == Some(product)))
-            .cloned()
-            .collect())
+        let matching = state.inbox.values().filter(|row| match product {
+            Some(product) => {
+                row.product.as_deref() == Some(product) && (row.role == role || row.role == "ALL")
+            }
+            None => row.role == role,
+        });
+        let mut page = InboxPage::default();
+        for row in matching {
+            page.store_version = page.store_version.max(row.version);
+            if since.is_none_or(|cursor| row.timestamp > cursor) {
+                page.unread.push(row.clone());
+            }
+        }
+        Ok(page)
     }
 
     async fn cursor(
@@ -275,11 +280,16 @@ impl ChatQueryRepository for InMemoryChatStore {
     }
 
     async fn upsert_cursor(&self, cursor: LastReadReadModel) -> Result<(), RepositoryError> {
-        self.state
-            .write()
-            .expect("store lock")
+        let mut state = self.state.write().expect("store lock");
+        if let Some(current) = state
             .cursors
-            .insert(cursor.id, cursor);
+            .values_mut()
+            .find(|current| current.product == cursor.product && current.role == cursor.role)
+        {
+            current.last_read_at = current.last_read_at.max(cursor.last_read_at);
+        } else {
+            state.cursors.insert(cursor.id, cursor);
+        }
         Ok(())
     }
 

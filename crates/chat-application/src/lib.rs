@@ -8,4 +8,4 @@ pub use commands::{
     AddAttachmentCommand, ApplicationError, ChatCommands, ReadMessageCommand, SendMessageCommand,
 };
 pub use operation_result::ChatOperationResult;
-pub use queries::{ChatQueries, ChatQueryRepository, SearchQuery};
+pub use queries::{ChatQueries, ChatQueryRepository, InboxPage, SearchQuery};

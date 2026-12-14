@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use chat_application::{ChatQueryRepository, SearchQuery};
+use chat_application::{ChatQueryRepository, InboxPage, SearchQuery};
 use chat_domain::Chat;
 use chat_internal_contracts::{
     AddresseeView, InboxRowReadModel, LastReadReadModel, MessageReadModel, ReadReceiptView,
@@ -316,15 +316,14 @@ where
     E: sqlx::Executor<'e, Database = Postgres>,
 {
     sqlx::query(
-        r#"INSERT INTO "ReadModel"."last_read" (
+        r#"INSERT INTO "ReadModel"."last_read" AS saved (
             "Id", "Role", "LastReadAt", "Product"
         ) VALUES (
             $1, $2, $3, $4
         )
-        ON CONFLICT ("Id") DO UPDATE SET
-            "Role" = EXCLUDED."Role",
-            "LastReadAt" = EXCLUDED."LastReadAt",
-            "Product" = EXCLUDED."Product""#,
+        ON CONFLICT ("Product", "Role") DO UPDATE SET "LastReadAt" = EXCLUDED."LastReadAt"
+        WHERE EXCLUDED."LastReadAt" IS NOT NULL
+          AND (saved."LastReadAt" IS NULL OR EXCLUDED."LastReadAt" > saved."LastReadAt")"#,
     )
     .bind(model.id)
     .bind(&model.role)
@@ -366,12 +365,16 @@ impl PostgresChatReadStore {
 
 #[async_trait]
 impl ChatQueryRepository for PostgresChatReadStore {
-    async fn inbox_rows(
+    async fn inbox_page(
         &self,
         role: &str,
         product: Option<&str>,
-    ) -> Result<Vec<InboxRowReadModel>, RepositoryError> {
-        let mut query = QueryBuilder::new(INBOX_SELECT_SQL);
+        since: Option<i64>,
+    ) -> Result<InboxPage, RepositoryError> {
+        // Both branches see the same PostgreSQL snapshot. The pre-cursor MAX can
+        // scan just versions, and only unread payloads cross the wire.
+        let mut query = QueryBuilder::<Postgres>::new("WITH matching AS NOT MATERIALIZED (");
+        query.push(INBOX_SELECT_SQL);
         query.push(" WHERE ");
         if let Some(product) = product {
             // Match .NET ReadInbox: the explicit role and ALL are both restricted
@@ -385,12 +388,42 @@ impl ChatQueryRepository for PostgresChatReadStore {
             query.push("\"Role\" = ").push_bind(role);
         }
 
+        query.push(
+            r#") SELECT matching.*, watermark."StoreVersion"
+            FROM (SELECT COALESCE(MAX("Version"), 0) AS "StoreVersion" FROM matching) watermark
+            LEFT JOIN matching ON TRUE"#,
+        );
+        if let Some(since) = since {
+            query
+                .push(" AND matching.\"Timestamp\" > ")
+                .push_bind(since);
+        }
+
         let rows = query
             .build()
             .fetch_all(&self.pool)
             .await
-            .map_err(|error| map_sqlx_error("load inbox rows", error))?;
-        rows.into_iter().map(decode_inbox_row).collect()
+            .map_err(|error| map_sqlx_error("load inbox page", error))?;
+        let store_version = rows
+            .first()
+            .map(|row| row.try_get("StoreVersion"))
+            .transpose()
+            .map_err(|error| map_sqlx_error("decode inbox watermark", error))?
+            .unwrap_or(0);
+        let mut unread = Vec::new();
+        for row in rows {
+            // LEFT JOIN retains the watermark even when no messages are unread.
+            let id: Option<Uuid> = row
+                .try_get("Id")
+                .map_err(|error| map_sqlx_error("decode inbox row ID", error))?;
+            if id.is_some() {
+                unread.push(decode_inbox_row(row)?);
+            }
+        }
+        Ok(InboxPage {
+            store_version,
+            unread,
+        })
     }
 
     async fn cursor(

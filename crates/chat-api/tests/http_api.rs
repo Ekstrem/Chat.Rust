@@ -48,8 +48,13 @@ async fn send_inbox_and_read_cursor_use_the_camel_case_http_contract() {
     // ReadCursor itself does not move the cursor, while Inbox does.
     let (_, cursor_again) = json_call(&app, get(cursor_uri)).await;
     assert_eq!(cursor_again, cursor);
-    let (_, second_inbox) = json_call(&app, get("/messages/inbox?role=%40DO&product=Chat")).await;
+    let (status, second_inbox) =
+        json_call(&app, get("/messages/inbox?role=%40DO&product=Chat")).await;
+    assert_eq!(status, StatusCode::OK);
     assert!(second_inbox["messages"].as_array().unwrap().is_empty());
+    assert_eq!(second_inbox["since"], read_up_to);
+    assert_eq!(second_inbox["readUpTo"], read_up_to);
+    assert_eq!(second_inbox["storeVersion"], inbox["storeVersion"]);
 }
 
 #[tokio::test]
@@ -299,6 +304,13 @@ async fn postgres_backend_serves_the_same_http_contract() {
     assert_eq!(encoding, "UTF8");
     let app = build_postgres_app(pool, true).await.unwrap();
     let product = format!("pg-{}", Uuid::new_v4().simple());
+    let inbox_uri = format!("/messages/inbox?role=%40DO&product={product}");
+    let (status, empty_inbox) = json_call(&app, get(&inbox_uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_inbox["storeVersion"], 0);
+    assert_eq!(empty_inbox["since"], Value::Null);
+    assert_eq!(empty_inbox["messages"], json!([]));
+
     let prefix = format!("postgres-api-{}", Uuid::new_v4().simple());
     let text = format!("{prefix}: Привет, мир\t😀\r\nвторая строка");
     let mut payload = send_body(&text);
@@ -321,11 +333,7 @@ async fn postgres_backend_serves_the_same_http_contract() {
         text.as_bytes()
     );
 
-    let (inbox_status, inbox) = json_call(
-        &app,
-        get(&format!("/messages/inbox?role=%40DO&product={product}")),
-    )
-    .await;
+    let (inbox_status, inbox) = json_call(&app, get(&inbox_uri)).await;
     assert_eq!(inbox_status, StatusCode::OK);
     assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
     assert_eq!(inbox["messages"][0]["messageId"], message_id);
@@ -340,6 +348,13 @@ async fn postgres_backend_serves_the_same_http_contract() {
     let (status, decoy) = json_call(&app, post("/messages/send", decoy)).await;
     assert_eq!(status, StatusCode::OK);
     assert_ne!(decoy["messageId"], message_id);
+
+    let (status, no_unread) = json_call(&app, get(&inbox_uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(no_unread["messages"], json!([]));
+    assert_eq!(no_unread["storeVersion"], inbox["storeVersion"]);
+    assert_eq!(no_unread["readUpTo"], inbox["readUpTo"]);
+    assert!(no_unread["storeVersion"].as_i64().unwrap() > 0);
 
     let search_uri = format!("/messages/search?text={prefix}&product={product}");
     let (status, all_matches) = json_call(&app, get(&search_uri)).await;
