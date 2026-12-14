@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     body::Body,
@@ -9,7 +9,11 @@ use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions, BudgetCqrsSecurity};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::Barrier,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -240,13 +244,7 @@ async fn budget_cqrs_recovers_journal_gap_after_acknowledging_the_committed_toke
         message(&product, token, "committed before journal failure", "@DO"),
     )
     .await;
-    let rows: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT "Id" FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1"#,
-    )
-    .bind(token)
-    .fetch_all(&command)
-    .await
-    .unwrap();
+    let rows = committed_ids(&command, token).await;
     let incomplete_count = journal_count(&read, &product).await;
     sqlx::query(r#"ALTER TABLE "ReadModel"."integration_events" DROP CONSTRAINT "mrd_fixture_reject_append""#)
         .execute(&read).await.unwrap();
@@ -275,6 +273,72 @@ async fn budget_cqrs_recovers_journal_gap_after_acknowledging_the_committed_toke
     assert_eq!(restored["correlationId"], token.to_string());
     assert_eq!(frame(live.body_mut()).await, restored);
     assert_eq!(journal_count(&read, &product).await, 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES and serial execution"]
+async fn budget_cqrs_concurrent_retries_commit_one_event_and_one_pointer() {
+    const REQUESTS: usize = 8;
+    let (command, read, _) = budget_test_pools().await;
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions {
+            notification_heartbeat: Duration::ZERO,
+            ..Default::default()
+        },
+        BudgetCqrsSecurity::bypass(),
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let product = format!("ConcurrentIT{}", Uuid::new_v4().simple());
+    let token = Uuid::new_v4();
+    let mut live = subscribe(&app, &product, None).await;
+    assert_eq!(live.status(), StatusCode::OK);
+
+    let start = Arc::new(Barrier::new(REQUESTS));
+    let mut tasks = JoinSet::new();
+    for _ in 0..REQUESTS {
+        let app = app.clone();
+        let start = start.clone();
+        let request = message(&product, token, "concurrent repeat of one command", "@DO");
+        tasks.spawn(async move {
+            start.wait().await;
+            call(&app, request).await
+        });
+    }
+    let mut responses = Vec::new();
+    timeout(SEND_TIMEOUT, async {
+        while let Some(response) = tasks.join_next().await {
+            responses.push(response.unwrap());
+        }
+    })
+    .await
+    .expect("all concurrent replies must complete");
+    assert_eq!(responses.len(), REQUESTS);
+    let ids = committed_ids(&command, token).await;
+    assert_eq!(ids.len(), 1);
+    let id = ids[0].to_string();
+    for (status, reply) in responses {
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(reply["success"], true);
+        assert_eq!(reply["messageId"], id);
+    }
+    assert_eq!(journal_count(&read, &product).await, 1);
+    let pointer = frame(live.body_mut()).await;
+    assert_eq!(pointer["messageId"], id);
+    assert_eq!(pointer["correlationId"], token.to_string());
+}
+
+async fn committed_ids(command: &PgPool, token: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        r#"SELECT "Id" FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1"#,
+    )
+    .bind(token)
+    .fetch_all(command)
+    .await
+    .unwrap()
 }
 
 async fn budget_test_pools() -> (PgPool, PgPool, bool) {

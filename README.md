@@ -79,9 +79,10 @@ On Windows pass `target/release/chat-api.exe` and, if needed, `--createdb` with 
 path to PostgreSQL's `createdb.exe`. The script saves per-case responses in
 `wire.json`; `--strict` also fails on the original-only `scan-secrets` route,
 which the accepted Query API excludes. Pass `--psql /path/to/psql` to verify
-that both services acknowledge the same committed message on retry after a
-journal append failure. This adds and removes a rejecting constraint only in
-the script's newly created Messages fixture databases, never in a stand.
+that eight concurrent sends with one correlation token produce one message
+and one journal entry, and that retries still acknowledge the committed
+message after a journal append failure. Fault injection adds and removes a
+constraint only in the newly created fixture databases, never in a stand.
 The same option verifies table placement in `topology.json`. Without
 `--split-stores`, Command and Read use separate schemas within each service's
 fixture database (the benchmark layout). Add `--split-stores` to verify both

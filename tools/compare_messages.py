@@ -9,6 +9,7 @@ and service logs for inspection; destroy the disposable cluster after use.
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
 import json
@@ -17,6 +18,7 @@ import re
 import secrets
 import socket
 import subprocess
+from threading import Barrier
 import time
 import urllib.error
 import urllib.parse
@@ -189,15 +191,19 @@ def journal_ids(read_db, token_id):
                        WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{uuid.UUID(token_id)}' ''').splitlines()
 
 
+def committed_ids(command_db, token_id):
+    return command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
+                          WHERE "CorrelationToken" = '{uuid.UUID(token_id)}' ''').splitlines()
+
+
 def send_with_journal_failure(connections, base, jwt, payload):
     command_db, read_db = connections
-    token_id = uuid.UUID(payload["correlationToken"])
+    token_id = payload["correlationToken"]
     code, reply = result(base, "/messages/send", jwt, payload)
     retry_code, retry = result(base, "/messages/send", jwt, payload)
-    durable = command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
-                            WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
+    durable = committed_ids(command_db, token_id)
     assert code == retry_code == 200 and reply["success"] and retry == reply, (code, reply, retry_code, retry)
-    assert durable == [reply["messageId"]] and not journal_ids(read_db, str(token_id)), (durable, token_id)
+    assert durable == [reply["messageId"]] and not journal_ids(read_db, token_id), (durable, token_id)
     return reply
 
 
@@ -205,6 +211,30 @@ def reject_journal_append(connections, base, jwt, payload):
     with failing_journal(connections[1]):
         send_with_journal_failure(connections, base, jwt, payload)
     return 200, dict(success=True, retryStatus=200, committedDomainEvents=1, journalRows=0)
+
+
+def concurrent_retry(connections, base, jwt, payload, stream):
+    command_db, read_db = connections
+    requests = 8
+    ready = Barrier(requests, timeout=5)
+
+    def send(_):
+        ready.wait()
+        return result(base, "/messages/send", jwt, payload)
+
+    with request(base, stream, jwt) as notifications:
+        with ThreadPoolExecutor(max_workers=requests) as pool:
+            responses = list(pool.map(send, range(requests)))
+        statuses = sorted(code for code, _ in responses)
+        ids = {body["messageId"] for code, body in responses if code == 200 and body["success"]}
+        assert statuses == [200] * requests and len(ids) == 1, responses
+        [message_id] = ids
+        durable = committed_ids(command_db, payload["correlationToken"])
+        assert durable == [message_id], (durable, message_id)
+        pointer = event(notifications)
+        assert pointer["messageId"] == message_id and pointer["correlationId"] == payload["correlationToken"]
+        assert journal_ids(read_db, payload["correlationToken"]) == [pointer["eventId"]]
+    return 200, dict(requests=requests, successResponses=len(statuses), uniqueMessageIds=len(ids), domainEvents=1, journalRows=1)
 
 
 def compare(access, dotnet, rust, machine, fault_connections=None):
@@ -333,6 +363,11 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     record("anonymous_metrics_service_info_and_sse_counter", *samples)
     print("MATCH authenticated send/retry, SSE live/replay and cross-product inbox with original AccessControl")
     if fault_connections:
+        repeated = command(text="Fixture: concurrent retries share one token")
+        record("concurrent_send_same_token", *(
+            concurrent_retry(connections, base, author, repeated, stream)
+            for connections, base in zip(fault_connections, endpoints, strict=True)
+        ))
         fixture = command(text="Fixture: journal append rejected")
         record("success_after_domain_commit_despite_journal_failure", *(
             reject_journal_append(psql, base, author, fixture)
