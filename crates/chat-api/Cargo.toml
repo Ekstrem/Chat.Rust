@@ -8,22 +8,24 @@ repository = "https://github.com/Ekstrem/Chat.Rust"
 description = "Axum HTTP API and Single-profile executable for Chat"
 
 [dependencies]
+async-trait.workspace = true
 axum = "0.8"
 chat-application = { path = "../chat-application" }
 chat-domain = { path = "../chat-domain" }
 chat-domain-services = { path = "../chat-domain-services" }
 chat-storage = { path = "../chat-storage" }
+dtf-crosscutting.workspace = true
 dtf-eventbus-inmemory.workspace = true
 dtf-seedworks.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-stream = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 
 [dev-dependencies]
-async-trait.workspace = true
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

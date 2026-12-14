@@ -1,7 +1,9 @@
-//! Axum transport for the Chat Single deployment profile.
+//! Axum transport for the Chat Single and Budget CQRS deployment profiles.
 
+mod budget_cqrs;
 mod controllers;
 mod identity;
+mod notifications;
 #[cfg(test)]
 mod tests;
 
@@ -17,11 +19,14 @@ use chat_storage::{
 use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{AnemicModelRepository, EventBus, EventBusConsumer};
 
+pub use budget_cqrs::{build_budget_cqrs_host, BudgetCqrsHost, BudgetCqrsOptions};
+
 #[derive(Clone)]
 pub(crate) struct AppState {
     commands: Arc<ChatCommands>,
     queries: Arc<ChatQueries>,
-    bus: Arc<InMemoryEventBus<Chat>>,
+    single_projection_barrier: Option<Arc<InMemoryEventBus<Chat>>>,
+    notifications: Option<notifications::NotificationService>,
     allow_anonymous: bool,
 }
 
@@ -48,7 +53,8 @@ pub async fn build_single_app(allow_anonymous: bool) -> Router {
     controllers::router(AppState {
         commands: Arc::new(ChatCommands::new(provider, repository)),
         queries: Arc::new(ChatQueries::new(query_repository)),
-        bus,
+        single_projection_barrier: Some(bus),
+        notifications: None,
         allow_anonymous,
     })
 }
@@ -79,7 +85,8 @@ pub async fn build_postgres_app(
     Ok(controllers::router(AppState {
         commands: Arc::new(ChatCommands::new(provider, repository)),
         queries: Arc::new(ChatQueries::new(query_repository)),
-        bus,
+        single_projection_barrier: Some(bus),
+        notifications: None,
         allow_anonymous,
     }))
 }

@@ -22,6 +22,33 @@ env CHAT_POSTGRES_URL=postgres://localhost:5432/chat \
 docker compose -f docker-compose.single.yml up --build
 ```
 
+## Messages Budget CQRS (isolated benchmark)
+
+Use a disposable PostgreSQL database and explicitly select the Budget CQRS host:
+
+```bash
+DEPLOYMENT_PROFILE=BudgetCqrs CHAT_ALLOW_ANONYMOUS=true \
+  CHAT_POSTGRES_URL="$COMMAND_DSN" CHAT_READ_POSTGRES_URL="$READ_DSN" \
+  cargo run --release --locked -p chat-api
+# Or run both the service and PostgreSQL 16 locally with Docker Compose 2.17+ and BuildKit:
+docker compose -f docker-compose.budget-cqrs.yml up --build
+```
+
+This profile runs one process, separate Command/Read pools, Full Event Sourcing,
+DTF InMemory dispatch, and a durable notification journal. Both DSNs may point to
+one dedicated database (the `Commands` and `ReadModel` schemas are separate).
+A fresh successful `SendMessage` persists in Event Store and appends the journal
+before returning; materialized views update asynchronously. Allow for read lag.
+`GET /hc` is on `127.0.0.1:8090` by default. `GET /notifications/stream?product=Chat`
+supports live delivery and `Last-Event-ID` replay. `CHAT_SSE_HEARTBEAT_MS` defaults
+to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`.
+
+This is not a production replacement. Only the isolated bypass path is supported
+in this profile; JWT/AccessControl and remaining API parity must be verified
+separately. `ALL@product` matches the current .NET runtime pending resolution of the
+canvas discrepancy. SSE reads the journal in bounded PostgreSQL pages rather than
+using the .NET channel hub. Do not mix .NET and Rust writers in the same journal.
+
 ## HTTP API (Single profile)
 
 | Method | URI | Description |
@@ -55,6 +82,7 @@ curl -s http://127.0.0.1:8080/messages/inbox?role=%40DO\&product=Chat
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo build --workspace --all-targets --locked
 cargo test --workspace --locked
 ```
 

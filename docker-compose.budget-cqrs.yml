@@ -1,0 +1,35 @@
+# Isolated benchmark only. Explicit bypass mirrors the .NET load-test profile.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: chat_dev
+      POSTGRES_DB: chat_messages
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d chat_messages"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    volumes:
+      - chat-bcqrs-pg:/var/lib/postgresql/data
+
+  messages:
+    build:
+      context: .
+      additional_contexts:
+        dtf-libs: ../DigiTFactory.Rust.Libraries
+    environment:
+      DEPLOYMENT_PROFILE: BudgetCqrs
+      CHAT_LISTEN_ADDR: 0.0.0.0:8080
+      CHAT_ALLOW_ANONYMOUS: "true"
+      CHAT_POSTGRES_URL: postgres://postgres:chat_dev@postgres:5432/chat_messages?sslmode=disable
+      CHAT_READ_POSTGRES_URL: postgres://postgres:chat_dev@postgres:5432/chat_messages?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8090:8080"
+
+volumes:
+  chat-bcqrs-pg:

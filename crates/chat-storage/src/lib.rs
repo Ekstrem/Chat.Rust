@@ -2,6 +2,7 @@
 //! implementation; PostgreSQL adapters reuse the same pure projection mapping.
 
 mod in_memory;
+mod integration_log;
 mod postgres_diagnostics;
 mod postgres_event_store;
 mod postgres_projection;
@@ -9,6 +10,7 @@ mod postgres_read;
 mod projection;
 
 pub use in_memory::{InMemoryChatStore, MessageEventHandler, MessageEventStoreHandler};
+pub use integration_log::{AddressedIntegrationEvent, IntegrationEventLog, StoredIntegrationEvent};
 pub use postgres_event_store::{
     MessageEventStreamRehydrator, PostgresChatStore, PostgresMessageEventStoreHandler,
 };

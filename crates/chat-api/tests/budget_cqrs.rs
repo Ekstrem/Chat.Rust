@@ -1,0 +1,231 @@
+use std::time::Duration;
+
+use axum::{
+    body::Body,
+    http::{header, Request, StatusCode},
+    Router,
+};
+use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tokio::time::{sleep, timeout};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const SEND_TIMEOUT: Duration = Duration::from_secs(8);
+const EVENT_TYPE: &str = "chat.message-addressed.v1";
+
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
+async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() {
+    let url = std::env::var("DTF_TEST_POSTGRES")
+        .expect("set DTF_TEST_POSTGRES for Budget CQRS acceptance");
+    let command = PgPool::connect(&url).await.unwrap();
+    let read = PgPool::connect(&url).await.unwrap();
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions {
+            notification_heartbeat: Duration::ZERO,
+            ..BudgetCqrsOptions::default()
+        },
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let product = format!("BcqrsIT{}", Uuid::new_v4().simple());
+
+    let unknown = subscribe(&app, &product, Some(&Uuid::new_v4().to_string())).await;
+    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    let mut live = subscribe(&app, &product, None).await;
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(
+        live.headers()[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
+    assert_eq!(live.headers()[header::CACHE_CONTROL], "no-cache, no-store");
+
+    // Hold realistic database barriers, not test-only production infrastructure.
+    let mut journal_barrier = read.begin().await.unwrap();
+    sqlx::query(r#"LOCK TABLE "ReadModel"."integration_events" IN SHARE MODE"#)
+        .execute(&mut *journal_barrier)
+        .await
+        .unwrap();
+    let mut projection_barrier = read.begin().await.unwrap();
+    sqlx::query(r#"LOCK TABLE "ReadModel"."messages" IN SHARE MODE"#)
+        .execute(&mut *projection_barrier)
+        .await
+        .unwrap();
+
+    let token = Uuid::new_v4();
+    let request = message(&product, token, "durable benchmark sample", "@DO@Peer");
+    let sender = app.clone();
+    let mut sending = tokio::spawn(async move { call(&sender, request).await });
+    timeout(SEND_TIMEOUT, async {
+        loop {
+            let durable: bool = sqlx::query_scalar(r#"SELECT EXISTS(SELECT 1 FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1)"#)
+                .bind(token).fetch_one(&command).await.unwrap();
+            if durable { break; }
+            sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("domain event must commit while notification log is blocked");
+    assert!(
+        !sending.is_finished(),
+        "no HTTP success before the journal append"
+    );
+    journal_barrier.commit().await.unwrap();
+    let (status, sent) = timeout(SEND_TIMEOUT, &mut sending)
+        .await
+        .expect("Budget CQRS HTTP response must not wait for Read Store projection")
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent["success"], true);
+
+    let first = frame(live.body_mut()).await;
+    assert_eq!(first["messageId"], sent["messageId"]);
+    assert_eq!(first["correlationId"], token.to_string());
+    assert_eq!(first["from"], "@BE");
+    assert_eq!(first["product"], product);
+    assert_eq!(first["to"], "@DO@Peer");
+    assert_eq!(first["occurredAt"], first["version"]);
+    assert!(first.get("text").is_none());
+
+    let (_, recent) = call(
+        &app,
+        Request::get(format!("/messages/recent?limit=5&product={product}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(recent["messages"], json!([]));
+    projection_barrier.commit().await.unwrap();
+    timeout(SEND_TIMEOUT, async {
+        loop {
+            let (_, recent) = call(
+                &app,
+                Request::get(format!("/messages/recent?limit=5&product={product}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await;
+            if recent["messages"][0]["messageId"] == sent["messageId"] {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("projection must be visible after barrier release");
+
+    let (status, retried) = call(
+        &app,
+        message(&product, token, "durable benchmark sample", "@DO@Peer"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retried["messageId"], sent["messageId"]);
+    assert_eq!(journal_count(&read, &product).await, 1);
+
+    let decoy = format!("{product}Other");
+    assert_eq!(
+        call(
+            &app,
+            message(&decoy, Uuid::new_v4(), "another sender product", "@DO@Peer")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (status, next) = call(
+        &app,
+        message(&product, Uuid::new_v4(), "second message", "@DO@Peer"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let second = frame(live.body_mut()).await;
+    assert_eq!(second["messageId"], next["messageId"]);
+    drop(live);
+
+    let first_cursor = first["eventId"].as_str().unwrap();
+    let mut resumed = subscribe(&app, &product, Some(first_cursor)).await;
+    assert_eq!(resumed.status(), StatusCode::OK);
+    assert_eq!(frame(resumed.body_mut()).await, second);
+    drop(resumed);
+
+    // Reproduce a crash between domain commit and journal commit and repair it
+    // from the existing Event Store. Repeating repair must not duplicate it.
+    let missing_id = Uuid::parse_str(second["eventId"].as_str().unwrap()).unwrap();
+    let deleted = sqlx::query(r#"DELETE FROM "ReadModel"."integration_events" WHERE "Id" = $1"#)
+        .bind(missing_id)
+        .execute(&read)
+        .await
+        .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
+    assert_eq!(journal_count(&read, &product).await, 1);
+    host.repair_notification_log().await.unwrap();
+    host.repair_notification_log().await.unwrap();
+    assert_eq!(journal_count(&read, &product).await, 2);
+    let mut recovered = subscribe(&app, &product, Some(first_cursor)).await;
+    assert_eq!(frame(recovered.body_mut()).await, second);
+}
+
+async fn journal_count(pool: &PgPool, product: &str) -> i64 {
+    sqlx::query_scalar(
+        r#"SELECT COUNT(*) FROM "ReadModel"."integration_events" WHERE "Payload"->>'product' = $1"#,
+    )
+    .bind(product)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn message(product: &str, token: Uuid, text: &str, to: &str) -> Request<Body> {
+    Request::post("/messages/send").header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"correlationToken": token, "product": product, "role": "@BE", "to": to, "text": text}).to_string()))
+        .unwrap()
+}
+
+async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let result = app.clone().oneshot(request).await.unwrap();
+    let status = result.status();
+    let bytes = result.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn subscribe(app: &Router, product: &str, cursor: Option<&str>) -> axum::response::Response {
+    let mut request = Request::get(format!("/notifications/stream?product={product}"));
+    if let Some(cursor) = cursor {
+        request = request.header("last-event-id", cursor);
+    }
+    app.clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn frame(body: &mut Body) -> Value {
+    let packet = timeout(SEND_TIMEOUT, body.frame())
+        .await
+        .expect("notification timeout")
+        .expect("stream closed")
+        .unwrap()
+        .into_data()
+        .unwrap();
+    let text = std::str::from_utf8(&packet).unwrap();
+    let id = text
+        .lines()
+        .find_map(|line| line.strip_prefix("id: "))
+        .unwrap();
+    assert!(text
+        .lines()
+        .any(|line| line == format!("event: {EVENT_TYPE}")));
+    let data = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    let payload: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(payload["eventId"], id);
+    assert_eq!(payload["eventType"], EVENT_TYPE);
+    payload
+}

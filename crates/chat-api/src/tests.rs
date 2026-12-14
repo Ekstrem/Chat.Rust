@@ -41,7 +41,8 @@ async fn send_when_durable_append_fails_returns_500_with_command_correlation_id(
     let app = controllers::router(AppState {
         commands: Arc::new(ChatCommands::new(provider, store.clone())),
         queries: queries.clone(),
-        bus,
+        single_projection_barrier: Some(bus),
+        notifications: None,
         allow_anonymous: true,
     });
     let token = Uuid::new_v4();

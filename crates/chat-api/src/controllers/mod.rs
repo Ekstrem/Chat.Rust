@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::AppState;
 
 pub(crate) fn router(state: AppState) -> Router {
-    Router::new()
+    let mut router = Router::new()
         .route("/messages/send", post(messages::send))
         .route("/messages/{id}/attachments", post(messages::add_attachment))
         .route("/messages/{id}/read", post(messages::read_message))
@@ -23,8 +23,11 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/messages/search", get(messages::search))
         .route("/messages/last-timestamp", get(messages::last_timestamp))
         .route("/hc", get(health_check))
-        .route("/health", get(health))
-        .with_state(state)
+        .route("/health", get(health));
+    if state.notifications.is_some() {
+        router = router.route("/notifications/stream", get(crate::notifications::stream));
+    }
+    router.with_state(state)
 }
 
 async fn health_check() -> Json<&'static str> {

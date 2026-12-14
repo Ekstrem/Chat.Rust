@@ -27,6 +27,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 # Only used by member crates — listed for explicit path resolution
 dtf-seedworks = { path = "../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
+dtf-crosscutting = { path = "../DigiTFactory.Rust.Libraries/crates/dtf-crosscutting" }
 dtf-eventbus-inmemory = { path = "../DigiTFactory.Rust.Libraries/crates/dtf-eventbus-inmemory" }
 dtf-eventbus-kafka = { path = "../DigiTFactory.Rust.Libraries/crates/dtf-eventbus-kafka" }
 dtf-commandrepo-postgres = { path = "../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }

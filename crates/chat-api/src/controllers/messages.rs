@@ -263,7 +263,9 @@ async fn finish_command(
     let completed = started.map(|clock| clock.elapsed());
     // Preserve the Single HTTP read-after-write contract. This is a shared
     // barrier, not the duration of this command's own projection.
-    state.bus.wait_for_idle().await;
+    if let Some(bus) = &state.single_projection_barrier {
+        bus.wait_for_idle().await;
+    }
     if let Some((started, completed)) = started.zip(completed) {
         tracing::debug!(
             target: "chat_perf",
@@ -271,7 +273,11 @@ async fn finish_command(
             operation,
             %correlation_id,
             application_ms = completed.as_secs_f64() * 1_000.0,
-            shared_projection_wait_ms = started.elapsed().saturating_sub(completed).as_secs_f64() * 1_000.0,
+            shared_projection_wait_ms = if state.single_projection_barrier.is_some() {
+                started.elapsed().saturating_sub(completed).as_secs_f64() * 1_000.0
+            } else {
+                0.0
+            },
             success = result.as_ref().is_ok_and(|value| value.success),
             "Messages benchmark timing"
         );
