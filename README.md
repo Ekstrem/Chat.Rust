@@ -86,7 +86,10 @@ The same option verifies table placement in `topology.json`. Without
 `--split-stores`, Command and Read use separate schemas within each service's
 fixture database (the benchmark layout). Add `--split-stores` to verify both
 implementations with physically separate Command and Read databases instead.
-The Rust `budget_cqrs` integration suite also supports this layout: set
+Add `--restart-repair` (also requires `--psql`) to kill the local fixture processes
+while the rejected journal entry is still missing, restart them against the same
+fixture databases, and check autonomous repair plus SSE resume from the old ID.
+The Rust `budget_cqrs` integration suite also supports the split layout: set
 `DTF_TEST_POSTGRES` and `DTF_TEST_POSTGRES_READ` to distinct clean databases
 and pass `--ignored --test-threads=1`.
 

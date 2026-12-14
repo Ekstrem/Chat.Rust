@@ -84,7 +84,7 @@ def allocate_listeners(count):
 
 
 @contextmanager
-def service(name, argv, port, settings, log_dir):
+def service(name, argv, port, settings, log_dir, crash_on_exit=False):
     # Strip inherited service settings to avoid connecting to a non-fixture DB.
     inherited = ("CHAT_", "ASPNETCORE_", "DOTNET_", "ConnectionStrings__", "Services__", "Jwt__",
                  "Sse__", "ReadStore__", "EventStore__", "PG", "AuthMode", "BypassAuth", "DEPLOYMENT_PROFILE")
@@ -105,7 +105,10 @@ def service(name, argv, port, settings, log_dir):
             yield base
         finally:
             if proc.poll() is None:
-                proc.terminate()
+                if crash_on_exit:
+                    proc.kill()
+                else:
+                    proc.terminate()
                 try:
                     proc.wait(5)
                 except subprocess.TimeoutExpired:
@@ -167,25 +170,41 @@ def messages_metrics(base):
     return code, dict(contentType=content_type, metrics=schema)
 
 
-def reject_journal_append(connections, base, jwt, payload):
+JOURNAL = '"ReadModel"."integration_events"'
+
+
+@contextmanager
+def failing_journal(read_db):
     """Fault applied only to a newly created fixture database for this run."""
-    command_db, read_db = connections
-    journal = '"ReadModel"."integration_events"'
     constraint = '"mrd_fixture_reject_append"'
-    token_id = uuid.UUID(payload["correlationToken"])
-    read_db(f"ALTER TABLE {journal} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
+    read_db(f"ALTER TABLE {JOURNAL} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
     try:
-        code, reply = result(base, "/messages/send", jwt, payload)
-        retry_code, retry = result(base, "/messages/send", jwt, payload)
-        durable = command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
-                                WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
-        journal_count = read_db(f'''SELECT count(*) FROM {journal}
-                                  WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{token_id}' ''')
+        yield
     finally:
-        read_db(f"ALTER TABLE {journal} DROP CONSTRAINT {constraint}")
+        read_db(f"ALTER TABLE {JOURNAL} DROP CONSTRAINT {constraint}")
+
+
+def journal_ids(read_db, token_id):
+    return read_db(f'''SELECT "Id" FROM {JOURNAL}
+                       WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{uuid.UUID(token_id)}' ''').splitlines()
+
+
+def send_with_journal_failure(connections, base, jwt, payload):
+    command_db, read_db = connections
+    token_id = uuid.UUID(payload["correlationToken"])
+    code, reply = result(base, "/messages/send", jwt, payload)
+    retry_code, retry = result(base, "/messages/send", jwt, payload)
+    durable = command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
+                            WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
     assert code == retry_code == 200 and reply["success"] and retry == reply, (code, reply, retry_code, retry)
-    assert durable == [reply["messageId"]] and journal_count == "0", (durable, journal_count)
-    return code, dict(success=True, retryStatus=retry_code, committedDomainEvents=len(durable), journalRows=int(journal_count))
+    assert durable == [reply["messageId"]] and not journal_ids(read_db, str(token_id)), (durable, token_id)
+    return reply
+
+
+def reject_journal_append(connections, base, jwt, payload):
+    with failing_journal(connections[1]):
+        send_with_journal_failure(connections, base, jwt, payload)
+    return 200, dict(success=True, retryStatus=200, committedDomainEvents=1, journalRows=0)
 
 
 def compare(access, dotnet, rust, machine, fault_connections=None):
@@ -332,6 +351,40 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     return cases
 
 
+def verify_restart_repair(start, connections):
+    """Stop a live process while the partial failure still exists, then restart it."""
+    product = f"Restart{uuid.uuid4().hex[:12]}"
+    stream = f"/notifications/stream?product={product}"
+    send = "/messages/send"
+    anchor = dict(correlationToken=str(uuid.uuid4()), product=product, role="@BE", to="@DO", text="Before restart")
+    missed = dict(anchor, correlationToken=str(uuid.uuid4()), text="Event Store committed, journal rejected")
+    with ExitStack() as running:
+        base = running.enter_context(start("before"))
+        with request(base, stream) as live:
+            code, reply = result(base, send, payload=anchor)
+            assert code == 200 and reply["success"]
+            previous = event(live)
+            assert previous["messageId"] == reply["messageId"]
+        with failing_journal(connections[1]):
+            acknowledged = send_with_journal_failure(connections, base, None, missed)
+            running.close()  # No repair can succeed before the old process has stopped.
+    read_db = connections[1]
+    assert journal_ids(read_db, missed["correlationToken"]) == []
+    with start("after") as base:
+        # Observe autonomous startup recovery, before opening SSE or retrying HTTP.
+        ids = until(lambda: journal_ids(read_db, missed["correlationToken"]), "startup journal repair")
+        with request(base, stream, headers={"Last-Event-ID": previous["eventId"]}) as resumed:
+            recovered = event(resumed)
+        status, retry = result(base, send, payload=missed)
+        assert status == 200 and retry == acknowledged
+        assert recovered["eventId"] == ids[0]
+        assert recovered["messageId"] == acknowledged["messageId"]
+        assert recovered["correlationId"] == missed["correlationToken"]
+        assert journal_ids(read_db, anchor["correlationToken"]) == [previous["eventId"]]
+        assert journal_ids(read_db, missed["correlationToken"]) == [recovered["eventId"]]
+    return 200, dict(startupRepaired=True, resumeFromOriginalCursor=True, recoveredMessages=1, retryMessageIdStable=True)
+
+
 def verify_store_placement(stores, split):
     probe = '''SELECT current_database(),
                       to_regclass('"Commands"."DomainEvents"') IS NOT NULL,
@@ -359,6 +412,7 @@ def main():
     parser.add_argument("--createdb", default="createdb")
     parser.add_argument("--psql", help="also test a journal append failure using this psql executable (new fixture DBs only)")
     parser.add_argument("--split-stores", action="store_true", help="use distinct Command and Read databases for both hosts; requires --psql to verify table placement")
+    parser.add_argument("--restart-repair", action="store_true", help="also stop both hosts after a journal failure and audit automatic startup repair (requires --psql)")
     parser.add_argument("--pg-port", required=True, type=int)
     parser.add_argument("--pg-user", required=True)
     parser.add_argument("--out", required=True, type=Path, help="new directory, outside source control")
@@ -366,8 +420,8 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", args.pg_user):
         parser.error("--pg-user must be a PostgreSQL identifier")
-    if args.split_stores and not args.psql:
-        parser.error("--split-stores requires --psql to verify table placement")
+    if (args.split_stores or args.restart_repair) and not args.psql:
+        parser.error("--split-stores and --restart-repair require --psql to verify persisted state")
     chat, rust, out = args.chat.resolve(), args.rust.resolve(), args.out.resolve()
     suffix = uuid.uuid4().hex[:12]
     names = ["access", "net", "rust"]
@@ -396,18 +450,35 @@ def main():
     with ExitStack() as services:
         access = services.enter_context(service("access", ["dotnet", access_dll], ports[0],
             dotnet_settings(ports[0], args.pg_port, args.pg_user, database["access"]), out))
-        original = services.enter_context(service("net", ["dotnet", net_dll], ports[1],
-            dotnet_settings(ports[1], args.pg_port, args.pg_user, database["net"], database["net_read"],
-                Services__AccessControl=f"{access}/", Services__AccessControlToken=machine, Sse__HeartbeatMs="250"), out))
+        net_settings = dotnet_settings(ports[1], args.pg_port, args.pg_user, database["net"], database["net_read"],
+            Services__AccessControl=f"{access}/", Services__AccessControlToken=machine, Sse__HeartbeatMs="250")
+        original = services.enter_context(service("net", ["dotnet", net_dll], ports[1], net_settings, out))
         def dsn(name):
             return f"postgres://{args.pg_user}@127.0.0.1:{args.pg_port}/{database[name]}?sslmode=disable"
 
-        candidate = services.enter_context(service("rust", [rust], ports[2], dict(
+        rust_settings = dict(
             DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_POSTGRES_URL=dsn("rust"),
             CHAT_READ_POSTGRES_URL=dsn("rust_read"), CHAT_LISTEN_ADDR=f"127.0.0.1:{ports[2]}", CHAT_JWT_SIGNING_KEY=KEY,
-            CHAT_ACCESS_CONTROL_URL=f"{access}/", CHAT_ACCESS_CONTROL_TOKEN=machine, CHAT_SSE_HEARTBEAT_MS="250"), out))
+            CHAT_ACCESS_CONTROL_URL=f"{access}/", CHAT_ACCESS_CONTROL_TOKEN=machine, CHAT_SSE_HEARTBEAT_MS="250")
+        candidate = services.enter_context(service("rust", [rust], ports[2], rust_settings, out))
         topology = verify_store_placement(fault_connections, args.split_stores) if fault_connections else None
         cases = compare(access, original, candidate, machine, fault_connections)
+    if args.restart_repair:
+        def start_net(stage):
+            port = allocate_listeners(1)[0]
+            return service(f"restart-net-{stage}", ["dotnet", net_dll], port,
+                           dict(net_settings, AuthMode="bypass", ASPNETCORE_URLS=f"http://127.0.0.1:{port}"),
+                           out, crash_on_exit=stage == "before")
+
+        def start_rust(stage):
+            port = allocate_listeners(1)[0]
+            return service(f"restart-rust-{stage}", [rust], port,
+                           dict(rust_settings, AuthMode="bypass", CHAT_LISTEN_ADDR=f"127.0.0.1:{port}"),
+                           out, crash_on_exit=stage == "before")
+
+        net_result = verify_restart_repair(start_net, fault_connections[0])
+        rust_result = verify_restart_repair(start_rust, fault_connections[1])
+        cases["startup_repair_after_process_death"] = dict(dotnet=net_result, rust=rust_result, equal=net_result == rust_result)
     (out / "wire.json").write_text(json.dumps(cases, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if topology:
         (out / "topology.json").write_text(json.dumps(topology, indent=2) + "\n", encoding="utf-8")
