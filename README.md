@@ -53,11 +53,29 @@ only the health routes are anonymous; registration belongs to another service.
 Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
 bypass run to compare against the original bypass benchmark.
 
-This is not yet a production replacement. The authenticated request flow is
-verified against a local test verdict peer; there is no stand acceptance here.
-`ALL@product` notifications match the current .NET runtime pending resolution of
-the canvas discrepancy. SSE reads the journal in bounded PostgreSQL pages rather
-than using the .NET channel hub. Do not mix .NET and Rust writers in the same journal.
+Authenticated `send`/retry, SSE live/replay, and cross-product inbox can be
+compared locally against the original .NET Messages and AccessControl with
+[`tools/compare_messages.py`](tools/compare_messages.py). It launches three
+loopback processes with fresh PostgreSQL databases; it does not use a stand.
+The script needs a disposable loopback PostgreSQL instance that allows its local
+fixture user to create databases without a password, Python 3, .NET 8 Release
+builds of `Messages.Api` and `AccessControl.Api`, and a Cargo release build:
+
+```bash
+cargo build --release --locked -p chat-api
+python tools/compare_messages.py --chat ../Chat --rust target/release/chat-api \
+  --pg-port 56438 --pg-user fixture --out .tools/messages-compare
+```
+
+On Windows pass `target/release/chat-api.exe` and, if needed, `--createdb` with the
+path to PostgreSQL's `createdb.exe`. The script saves per-case responses in
+`wire.json`; `--strict` also fails on the original-only `scan-secrets` route,
+which the accepted Query API excludes.
+
+This is not a production replacement. OpenAPI and the runtime/canvas differences
+(`Inbox` without `product`, `ScanSecrets`, `ALL` notification expansion) still
+need resolution. SSE reads the journal in bounded PostgreSQL pages rather than
+using the .NET channel hub. Do not mix .NET and Rust writers in the same journal.
 
 ## HTTP API (Single profile)
 

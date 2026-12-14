@@ -37,8 +37,14 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     let app = host.router();
     let product = format!("BcqrsIT{}", Uuid::new_v4().simple());
 
-    let unknown = subscribe(&app, &product, Some(&Uuid::new_v4().to_string())).await;
-    assert_eq!(unknown.status(), StatusCode::BAD_REQUEST);
+    for cursor in [Uuid::new_v4().to_string(), "malformed".to_owned()] {
+        let response = subscribe(&app, &product, Some(&cursor)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            format!("Last-Event-ID не найден в durable integration log: {cursor}").into_bytes()
+        );
+    }
     let mut live = subscribe(&app, &product, None).await;
     assert_eq!(live.status(), StatusCode::OK);
     assert_eq!(

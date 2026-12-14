@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Compare Rust Messages and the original .NET services on disposable loopback DBs.
+
+Requires .NET Release builds of Messages.Api and AccessControl.Api and a Rust
+release binary. Creates three PostgreSQL databases with createdb, never touches
+an existing database other than connecting to create them. Leaves the new DBs
+and service logs for inspection; destroy the disposable cluster after use.
+"""
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+
+CLIENT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+KEY = secrets.token_hex(32)
+
+
+def token(product, role, kind="agent"):
+    def b64(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+    now = int(time.time())
+    claims = dict(iss="chat", aud="chat", iat=now, exp=now + 1800,
+                  product=product, role=role, kind=kind)
+    payload = b64(b'{"alg":"HS256","typ":"JWT"}') + b"." + b64(json.dumps(claims).encode())
+    signature = hmac.new(KEY.encode(), payload, hashlib.sha256).digest()
+    return (payload + b"." + b64(signature)).decode()
+
+
+def request(base, path, jwt=None, payload=None, headers=None):
+    headers = dict(headers or {})
+    if jwt:
+        headers["Authorization"] = f"Bearer {jwt}"
+    data = None
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(payload).encode()
+    return CLIENT.open(urllib.request.Request(base + path, data=data, headers=headers), timeout=12)
+
+
+def result(base, path, jwt=None, payload=None, headers=None):
+    try:
+        response = request(base, path, jwt, payload, headers)
+    except urllib.error.HTTPError as error:
+        response = error
+    with response:
+        body = response.read().decode()
+        if "json" in response.headers.get("Content-Type", "") and body:
+            body = json.loads(body)
+        return response.status, body
+
+
+def until(check, label):
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.08)
+    raise AssertionError(f"Timed out: {label}")
+
+
+def allocate_listeners(count):
+    with ExitStack() as stack:
+        sockets = [stack.enter_context(socket.socket()) for _ in range(count)]
+        for sock in sockets:
+            sock.bind(("127.0.0.1", 0))
+        return [sock.getsockname()[1] for sock in sockets]
+
+
+@contextmanager
+def service(name, argv, port, settings, log_dir):
+    # Strip inherited service settings to avoid connecting to a non-fixture DB.
+    inherited = ("CHAT_", "ASPNETCORE_", "DOTNET_", "ConnectionStrings__", "Services__", "Jwt__",
+                 "Sse__", "ReadStore__", "EventStore__", "PG", "AuthMode", "BypassAuth", "DEPLOYMENT_PROFILE")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(inherited)}
+    env.update(settings)
+    base = f"http://127.0.0.1:{port}"
+    logfile = log_dir / f"{name}.log"
+    with logfile.open("wb") as log, subprocess.Popen(argv, env=env, cwd=log_dir, stdout=log, stderr=subprocess.STDOUT) as proc:
+        try:
+            def ready():
+                assert proc.poll() is None, f"{name} exited; inspect {logfile}"
+                try:
+                    return result(base, "/hc") == (200, "ok")
+                except urllib.error.URLError:
+                    return False
+
+            until(ready, f"{name} /hc; inspect {logfile}")
+            yield base
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def dotnet_settings(port, db_port, db_user, database, **extra):
+    dsn = f"Host=127.0.0.1;Port={db_port};Database={database};Username={db_user};SSL Mode=Disable"
+    return dict(ASPNETCORE_URLS=f"http://127.0.0.1:{port}", ASPNETCORE_ENVIRONMENT="Production",
+                AuthMode="required", Jwt__SigningKey=KEY, ConnectionStrings__CommandDb=dsn,
+                ConnectionStrings__ReadDb=dsn, Logging__LogLevel__Default="Warning", **extra)
+
+
+def grant(access, owner, mode, action, product, role, target):
+    res = result(access, f"/access/{mode}/{action}", owner, dict(
+        correlationToken=str(uuid.uuid4()), subjectProduct=product, subjectRole=role,
+        target=target, expiresAt=int(time.time() * 1000) + 3600000))
+    assert res[0] == 200 and res[1]["success"], res
+
+
+def verdict(access, jwt, mode, product, role, target):
+    query = urllib.parse.urlencode(dict(product=product, role=role, target=target))
+    code, body = result(access, f"/access/can-{mode}?{query}", jwt)
+    assert code == 200, (code, body)
+    return body["allowed"]
+
+
+def event(response):
+    fields = {}
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        line = response.readline()
+        assert line, "SSE disconnected"
+        if line == b"\n" and fields:
+            data = json.loads(fields["data"])
+            assert data["eventId"] == fields["id"] and data["eventType"] == fields["event"]
+            return data
+        if b": " in line and not line.startswith(b":"):
+            name, value = line.decode().rstrip("\r\n").split(": ", 1)
+            fields[name] = value
+    raise AssertionError("SSE event missing")
+
+
+def compare(access, dotnet, rust, machine):
+    source, peer, role = "Chat", "Peer", "@BE"
+    target = f"@DO@{peer}"
+    owner, author, reader = token(source, "@EX"), token(source, role), token(peer, "@DO")
+    endpoints = [dotnet, rust]
+    cases = {}
+
+    def compare_case(name, path, jwt=None, payload=None, headers=None):
+        responses = [result(base, path, jwt, payload, headers) for base in endpoints]
+        cases[name] = dict(dotnet=responses[0], rust=responses[1], equal=responses[0] == responses[1])
+
+    def command(to=target, **overrides):
+        return dict(correlationToken=str(uuid.uuid4()), product=source, role=role,
+                    to=to, text="Эталон: UTF-8") | overrides
+
+    stream = f"/notifications/stream?product={source}"
+    recent = f"/messages/recent?limit=5&product={peer}"
+    compare_case("anonymous_send", "/messages/send", payload=command())
+    compare_case("forged_header", "/messages/recent", headers={"x-chat-product": source, "x-chat-role": role})
+    compare_case("role_mismatch", "/messages/send", author, command(role="@EX"))
+    compare_case("deny_write", "/messages/send", author, command())
+    compare_case("deny_read", recent, author)
+    compare_case("deny_cross_product_sse", stream, reader)
+    compare_case("unknown_sse_cursor", stream, author, headers={"Last-Event-ID": str(uuid.uuid4())})
+    compare_case("malformed_sse_cursor", stream, author, headers={"Last-Event-ID": "invalid"})
+    compare_case("inbox_without_product", "/messages/inbox?role=%40DO", reader)
+    read_receipt = dict(correlationToken=str(uuid.uuid4()), addressee="@DO")
+    compare_case("unknown_guid_route", "/messages/not-a-uuid/read", reader, read_receipt)
+    compare_case("anonymous_unknown_guid_route", "/messages/not-a-uuid/read", payload=read_receipt)
+    compare_case("invalid_json_fields", "/messages/send", author, {"role": role})
+    compare_case("scan_secrets", "/messages/scan-secrets", author)
+
+    grant(access, owner, "write", "grant", source, role, target)
+    grant(access, owner, "read", "grant", source, role, peer)
+    until(lambda: verdict(access, machine, "write", source, role, target), "write grant projected by .NET AccessControl")
+    until(lambda: verdict(access, machine, "read", source, role, peer), "read grant projected by .NET AccessControl")
+    compare_case("allow_cross_product_read", recent, author)
+
+    sent = command()
+    published = []
+    for base in endpoints:
+        with request(base, stream, author) as notifications:
+            assert notifications.headers.get("Content-Type") == "text/event-stream; charset=utf-8"
+            status, response = result(base, "/messages/send", author, sent)
+            assert status == 200 and response["success"], (status, response)
+            pointer = event(notifications)
+            assert pointer["messageId"] == response["messageId"]
+            assert pointer["correlationId"] == sent["correlationToken"]
+            assert result(base, "/messages/send", author, sent) == (status, response)
+        query = urllib.parse.urlencode({"role": "@DO", "product": peer})
+        inbox = until(lambda: result(base, f"/messages/inbox?{query}", reader)[1]["messages"], "inbox projection")
+        assert inbox[0]["messageId"] == response["messageId"]
+        assert inbox[0]["text"] == sent["text"] and inbox[0]["product"] == source
+        next_sent = command(text="Replay fixture")
+        code, next_response = result(base, "/messages/send", author, next_sent)
+        assert code == 200 and next_response["success"], (code, next_response)
+        with request(base, stream, author, headers={"Last-Event-ID": pointer["eventId"]}) as resumed:
+            replayed = event(resumed)
+            assert replayed["messageId"] == next_response["messageId"]
+            assert replayed["correlationId"] == next_sent["correlationToken"]
+        published.append((set(response), set(pointer), {k: pointer[k] for k in ("eventType", "product", "from", "to")}))
+    assert published[0] == published[1], published
+    assert published[0][2] == dict(eventType="chat.message-addressed.v1", product=source, **{"from": role, "to": target})
+    print("MATCH authenticated send/retry, SSE live/replay and cross-product inbox with original AccessControl")
+
+    grant(access, owner, "write", "revoke", source, role, target)
+    grant(access, owner, "read", "revoke", source, role, peer)
+    until(lambda: not verdict(access, machine, "write", source, role, target), "write revoke projected")
+    until(lambda: not verdict(access, machine, "read", source, role, peer), "read revoke projected")
+    compare_case("deny_after_write_revoke", "/messages/send", author, sent)
+    compare_case("deny_after_read_revoke", recent, author)
+    for name in ("anonymous_send", "forged_header", "role_mismatch", "deny_write", "deny_read", "deny_after_write_revoke", "deny_after_read_revoke"):
+        expected = 401 if name in ("anonymous_send", "forged_header") else 403
+        assert cases[name]["dotnet"][0] == expected == cases[name]["rust"][0], (name, cases[name])
+    return cases
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--chat", required=True, type=Path, help="original .NET checkout")
+    parser.add_argument("--rust", required=True, type=Path, help="Rust release binary")
+    parser.add_argument("--createdb", default="createdb")
+    parser.add_argument("--pg-port", required=True, type=int)
+    parser.add_argument("--pg-user", required=True)
+    parser.add_argument("--out", required=True, type=Path, help="new directory, outside source control")
+    parser.add_argument("--strict", action="store_true", help="exit 1 for any wire difference")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", args.pg_user):
+        parser.error("--pg-user must be a PostgreSQL identifier")
+    chat, rust, out = args.chat.resolve(), args.rust.resolve(), args.out.resolve()
+    suffix = uuid.uuid4().hex[:12]
+    database = {name: f"messages_compare_{name}_{suffix}" for name in ("access", "net", "rust")}
+    out.mkdir(parents=True, exist_ok=False)
+    for db in database.values():
+        subprocess.run([args.createdb, "-h", "127.0.0.1", "-p", str(args.pg_port), "-U", args.pg_user, "-w", db], check=True)
+    net_dll = chat / "src/Messages.Api/bin/Release/net8.0/Messages.Api.dll"
+    access_dll = chat / "src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll"
+    ports = allocate_listeners(3)
+    machine = token("Chat", "@Messages", "service")
+    with ExitStack() as services:
+        access = services.enter_context(service("access", ["dotnet", access_dll], ports[0],
+            dotnet_settings(ports[0], args.pg_port, args.pg_user, database["access"]), out))
+        original = services.enter_context(service("net", ["dotnet", net_dll], ports[1],
+            dotnet_settings(ports[1], args.pg_port, args.pg_user, database["net"],
+                Services__AccessControl=f"{access}/", Services__AccessControlToken=machine, Sse__HeartbeatMs="250"), out))
+        dsn = f"postgres://{args.pg_user}@127.0.0.1:{args.pg_port}/{database['rust']}?sslmode=disable"
+        candidate = services.enter_context(service("rust", [rust], ports[2], dict(
+            DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_POSTGRES_URL=dsn,
+            CHAT_READ_POSTGRES_URL=dsn, CHAT_LISTEN_ADDR=f"127.0.0.1:{ports[2]}", CHAT_JWT_SIGNING_KEY=KEY,
+            CHAT_ACCESS_CONTROL_URL=f"{access}/", CHAT_ACCESS_CONTROL_TOKEN=machine, CHAT_SSE_HEARTBEAT_MS="250"), out))
+        cases = compare(access, original, candidate, machine)
+    (out / "wire.json").write_text(json.dumps(cases, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    for name, result_pair in cases.items():
+        print(f"{'MATCH' if result_pair['equal'] else 'DIFF'}: {name} (.NET {result_pair['dotnet'][0]}, Rust {result_pair['rust'][0]})")
+    # The accepted Query API explicitly excludes scan-secrets. Keep the
+    # baseline-only route visible in the report without requiring it in Rust.
+    return int(any(not pair["equal"] and not (
+        not args.strict and name == "scan_secrets"
+        and pair["dotnet"][0] == 200 and pair["rust"][0] == 404
+    ) for name, pair in cases.items()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

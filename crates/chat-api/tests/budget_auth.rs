@@ -198,6 +198,32 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
         .await
         .unwrap();
     assert_eq!(notifications.status(), StatusCode::FORBIDDEN);
+    assert!(notifications
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .is_empty());
+
+    for action in ["read", "attachments"] {
+        let invalid_path = |bearer: Option<&str>| {
+            let mut request = Request::post(format!("/messages/not-a-uuid/{action}"))
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(bearer) = bearer {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {bearer}"));
+            }
+            request.body(Body::from("{}")).unwrap()
+        };
+        assert_eq!(
+            respond(&app, invalid_path(None)).await,
+            (StatusCode::UNAUTHORIZED, Value::Null)
+        );
+        assert_eq!(
+            respond(&app, invalid_path(Some(&user))).await,
+            (StatusCode::NOT_FOUND, Value::Null)
+        );
+    }
 
     stop.send(()).unwrap();
     mock.await.unwrap().unwrap();

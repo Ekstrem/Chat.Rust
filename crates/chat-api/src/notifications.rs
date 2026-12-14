@@ -72,7 +72,11 @@ impl NotificationService {
         self.shutdown.send_replace(true);
     }
 
-    async fn open(&self, product: String, cursor: Option<Uuid>) -> Result<Response, StreamError> {
+    async fn open(
+        &self,
+        product: String,
+        cursor: Option<ResumeCursor>,
+    ) -> Result<Response, StreamError> {
         let slot = self
             .slots
             .clone()
@@ -124,14 +128,12 @@ impl NotificationService {
         Ok(response)
     }
 
-    async fn starting_sequence(&self, cursor: Option<Uuid>) -> Result<i64, StreamError> {
-        if let Some(id) = cursor {
+    async fn starting_sequence(&self, cursor: Option<ResumeCursor>) -> Result<i64, StreamError> {
+        if let Some(cursor) = cursor {
             self.log
-                .sequence_at(id)
+                .sequence_at(cursor.id)
                 .await?
-                .ok_or(StreamError::BadRequest(
-                    "Last-Event-ID: неизвестный идентификатор",
-                ))
+                .ok_or(StreamError::UnknownCursor(cursor.raw))
         } else {
             Ok(self.log.latest_sequence().await?)
         }
@@ -166,14 +168,19 @@ async fn open_stream(
         .product
         .filter(|value| !value.trim().is_empty())
         .ok_or(StreamError::BadRequest("product: обязателен"))?;
-    identity
-        .require_product(Some(&product))
-        .map_err(StreamError::Identity)?;
+    if identity.require_product(Some(&product)).is_err() {
+        return Err(StreamError::Forbidden);
+    }
     let service = state.notifications.as_ref().ok_or(StreamError::Disabled)?;
     service.open(product, last_event_id(&headers)?).await
 }
 
-fn last_event_id(headers: &HeaderMap) -> Result<Option<Uuid>, StreamError> {
+struct ResumeCursor {
+    id: Uuid,
+    raw: String,
+}
+
+fn last_event_id(headers: &HeaderMap) -> Result<Option<ResumeCursor>, StreamError> {
     const INVALID: StreamError = StreamError::BadRequest("Last-Event-ID: невалидный идентификатор");
     let mut values = headers.get_all("last-event-id").iter();
     let Some(value) = values.next() else {
@@ -182,13 +189,17 @@ fn last_event_id(headers: &HeaderMap) -> Result<Option<Uuid>, StreamError> {
     if values.next().is_some() {
         return Err(INVALID);
     }
-    let value = value.to_str().map_err(|_| INVALID)?.trim();
+    let raw = value.to_str().map_err(|_| INVALID)?;
+    let value = raw.trim();
     if value.is_empty() {
         // Same as the .NET endpoint: a blank cursor starts at the high water.
-        Ok(None)
-    } else {
-        Uuid::parse_str(value).map(Some).map_err(|_| INVALID)
+        return Ok(None);
     }
+    let id = Uuid::parse_str(value).map_err(|_| StreamError::UnknownCursor(raw.to_owned()))?;
+    Ok(Some(ResumeCursor {
+        id,
+        raw: raw.to_owned(),
+    }))
 }
 
 async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
@@ -279,6 +290,8 @@ impl Stream for ClientStream {
 enum StreamError {
     Identity(ApiError),
     BadRequest(&'static str),
+    UnknownCursor(String),
+    Forbidden,
     Unavailable,
     Disabled,
     Storage(RepositoryError),
@@ -295,6 +308,12 @@ impl IntoResponse for StreamError {
         match self {
             Self::Identity(error) => error.into_response(),
             Self::BadRequest(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
+            Self::UnknownCursor(cursor) => (
+                StatusCode::BAD_REQUEST,
+                format!("Last-Event-ID не найден в durable integration log: {cursor}"),
+            )
+                .into_response(),
+            Self::Forbidden => StatusCode::FORBIDDEN.into_response(),
             Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE.into_response(),
             Self::Disabled => StatusCode::NOT_FOUND.into_response(),
             Self::Storage(error) => {
@@ -325,13 +344,13 @@ mod tests {
         headers.insert("last-event-id", HeaderValue::from_static("not-a-uuid"));
         assert!(matches!(
             last_event_id(&headers),
-            Err(StreamError::BadRequest(_))
+            Err(StreamError::UnknownCursor(raw)) if raw == "not-a-uuid"
         ));
 
         let id = Uuid::new_v4();
         let value: HeaderValue = id.to_string().parse().unwrap();
         headers.insert("last-event-id", value.clone());
-        assert!(matches!(last_event_id(&headers), Ok(Some(cursor)) if cursor == id));
+        assert!(matches!(last_event_id(&headers), Ok(Some(cursor)) if cursor.id == id));
         headers.append("last-event-id", value);
         assert!(matches!(
             last_event_id(&headers),

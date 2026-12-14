@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, future::Future, time::Instant};
 
 use axum::{
     extract::{
-        rejection::{JsonRejection, QueryRejection},
+        rejection::{JsonRejection, PathRejection, QueryRejection},
         Path, Query, State,
     },
     http::{HeaderMap, StatusCode},
@@ -125,9 +125,13 @@ pub(super) async fn send(
 pub(super) async fn add_attachment(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path(message_id): Path<Uuid>,
+    path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<AddAttachmentRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let message_id = match path {
+        Ok(Path(id)) => id,
+        Err(error) => return invalid_message_path(&state, &headers, error),
+    };
     let identity = identity(&state, &headers)?;
     let Json(request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
@@ -157,9 +161,13 @@ pub(super) async fn add_attachment(
 pub(super) async fn read_message(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Path(message_id): Path<Uuid>,
+    path: Result<Path<Uuid>, PathRejection>,
     payload: Result<Json<ReadMessageRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
+    let message_id = match path {
+        Ok(Path(id)) => id,
+        Err(error) => return invalid_message_path(&state, &headers, error),
+    };
     let identity = identity(&state, &headers)?;
     let Json(request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
@@ -291,6 +299,19 @@ pub(super) async fn last_timestamp(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::OK, Json(timestamp)).into_response())
+}
+
+fn invalid_message_path(
+    state: &AppState,
+    headers: &HeaderMap,
+    error: PathRejection,
+) -> Result<Response, ApiError> {
+    if matches!(&state.auth, AuthPolicy::LegacyHeaders { .. }) {
+        return Ok(error.into_response());
+    }
+    // .NET applies authentication even before rejecting a constrained GUID route.
+    identity(state, headers)?;
+    Ok(StatusCode::NOT_FOUND.into_response())
 }
 
 async fn require_product(
