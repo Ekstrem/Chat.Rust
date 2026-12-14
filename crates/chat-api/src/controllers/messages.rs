@@ -13,6 +13,7 @@ use chat_application::{
     prepare_recipients, require_write_verdicts, AddAttachmentCommand, ApplicationError,
     ChatOperationResult, ReadMessageCommand, SearchQuery, SendMessageCommand,
 };
+use chat_domain::MessageText;
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -86,8 +87,19 @@ pub(super) async fn send(
     if request.correlation_token.is_nil() {
         return Ok(empty_correlation_token_response());
     }
+    let budget = matches!(&state.auth, AuthPolicy::Budget(_));
+    if budget {
+        // Match .NET's transport boundary: the authentication middleware and
+        // correlation-token check come first, but malformed text must not
+        // result in any AccessControl request or Event Store lookup.
+        if let Some(reason) = invalid_text_encoding_reason(&request.text) {
+            return Ok(command_response(ChatOperationResult::fail([
+                reason.to_owned()
+            ])));
+        }
+    }
     identity.require_self(&request.product, &request.role)?;
-    if matches!(&state.auth, AuthPolicy::Budget(_)) {
+    if budget {
         let recipients = prepare_recipients(&request.to, &request.product)
             .map_err(|error| ApiError::bad_request(error.to_string()))?;
         if let Some(access) = &state.access_verdict {
@@ -386,6 +398,18 @@ fn command_response(result: ChatOperationResult) -> Response {
         StatusCode::BAD_REQUEST
     };
     (status, Json(result)).into_response()
+}
+
+fn invalid_text_encoding_reason(text: &str) -> Option<&'static str> {
+    if text.contains('\u{fffd}') {
+        Some("text: невалидный UTF-8 (обнаружен U+FFFD)")
+    } else if MessageText::contains_disallowed_controls(text) {
+        Some(MessageText::DISALLOWED_CONTROL_REASON)
+    } else {
+        // Malformed UTF-8 bytes and unpaired JSON surrogates have already
+        // been rejected by Axum's JSON extractor; Rust strings are UTF-8.
+        None
+    }
 }
 
 fn empty_correlation_token_response() -> Response {

@@ -12,6 +12,13 @@ pub struct MessageText {
 
 impl MessageText {
     pub const MAX_BYTES: usize = 32 * 1024;
+    pub const DISALLOWED_CONTROL_REASON: &str =
+        "text: управляющие символы запрещены (кроме \\n, \\r, \\t)";
+
+    pub fn contains_disallowed_controls(text: &str) -> bool {
+        text.chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    }
 
     pub fn try_create(text: Option<&str>) -> Result<Self, DomainError> {
         let Some(text) = text else {
@@ -30,13 +37,8 @@ impl MessageText {
                 "text: обнаружены символы-заменители (нарушена кодировка UTF-8)",
             ));
         }
-        if text
-            .chars()
-            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-        {
-            return Err(DomainError::new(
-                "text: управляющие символы запрещены (кроме \\n, \\r, \\t)",
-            ));
+        if Self::contains_disallowed_controls(text) {
+            return Err(DomainError::new(Self::DISALLOWED_CONTROL_REASON));
         }
         if text.len() > Self::MAX_BYTES {
             return Err(DomainError::new(format!(

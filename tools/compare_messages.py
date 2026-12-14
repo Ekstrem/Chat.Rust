@@ -207,6 +207,12 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     compare_case("anonymous_send", "/messages/send", payload=command())
     compare_case("forged_header", "/messages/recent", headers={"x-chat-product": source, "x-chat-role": role})
     compare_case("role_mismatch", "/messages/send", author, command(role="@EX"))
+    compare_case("replacement_character_before_acl", "/messages/send", author, command(text="bad\ufffd"))
+    compare_case("control_character_before_acl", "/messages/send", author, command(text="bad\x00"))
+    compare_case("replacement_priority_over_role_and_control", "/messages/send", author,
+                 command(role="@EX", text="bad\x00\ufffd"))
+    compare_case("invalid_correlation_before_text", "/messages/send", author,
+                 command(correlationToken=str(uuid.UUID(int=0)), text="bad\ufffd"))
     compare_case("deny_write", "/messages/send", author, command())
     compare_case("deny_read", recent, author)
     compare_case("deny_cross_product_sse", stream, reader)
@@ -225,7 +231,7 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     until(lambda: verdict(access, machine, "read", source, role, peer), "read grant projected by .NET AccessControl")
     compare_case("allow_cross_product_read", recent, author)
 
-    sent = command(extendedFields={"fixture": "lifecycle"})
+    sent = command(text="Эталон: UTF-8 😀\n\tстрока", extendedFields={"fixture": "lifecycle"})
     published = []
     lifecycle_views = []
     attach = dict(correlationToken=str(uuid.uuid4()), attachmentId=str(uuid.uuid4()), role=role)
@@ -253,7 +259,10 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
         assert result(base, cursor_path, reader)[1]["lastReadAt"] == inbox["readUpTo"]
         empty = result(base, f"/messages/inbox?{query}", reader)
         assert empty[0] == 200 and empty[1]["messages"] == [] and empty[1]["readUpTo"] == inbox["readUpTo"]
-        assert empty[1]["storeVersion"] == inbox["storeVersion"]
+        # The .NET handler queries MAX and rows separately; an event may
+        # project between those queries. Check the stable watermark after read.
+        assert empty[1]["storeVersion"] >= inbox["storeVersion"]
+        assert empty[1]["storeVersion"] >= pointer["version"]
         for action, jwt, payload in (("attachments", author, attach), ("read", reader, read)):
             action_path = f"/messages/{message_id}/{action}"
             changed = result(base, action_path, jwt, payload)

@@ -104,6 +104,53 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
     )
     .await;
     assert_eq!(machine_write.0, StatusCode::FORBIDDEN);
+    for (role, text, reason) in [
+        (
+            "@BE",
+            "a\u{fffd}b",
+            "text: невалидный UTF-8 (обнаружен U+FFFD)",
+        ),
+        (
+            "@BE",
+            "a\0b",
+            "text: управляющие символы запрещены (кроме \\n, \\r, \\t)",
+        ),
+        (
+            "@LM",
+            "a\0\u{fffd}b",
+            "text: невалидный UTF-8 (обнаружен U+FFFD)",
+        ),
+    ] {
+        let token = Uuid::new_v4();
+        let (status, error) = respond(
+            &app,
+            send_with_text(&user, &source, role, &role_target, token, text),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error,
+            json!({"success": false, "messageId": Uuid::nil(), "reasons": [reason]})
+        );
+        assert_eq!(durable_subject(&command, token).await, None);
+    }
+    let (status, error) = respond(
+        &app,
+        send_with_text(
+            &user,
+            &source,
+            "@BE",
+            &role_target,
+            Uuid::nil(),
+            "a\u{fffd}b",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        error["reasons"],
+        json!(["correlationToken: обязателен и не может быть пустым"])
+    );
     assert!(peer.calls.lock().unwrap().is_empty());
 
     let token = Uuid::new_v4();
@@ -322,10 +369,21 @@ fn get_request(uri: &str, token: Option<&str>) -> Request<Body> {
 }
 
 fn send(jwt: &str, product: &str, role: &str, to: &str, token: Uuid) -> Request<Body> {
+    send_with_text(jwt, product, role, to, token, "verified transport fixture")
+}
+
+fn send_with_text(
+    jwt: &str,
+    product: &str,
+    role: &str,
+    to: &str,
+    token: Uuid,
+    text: &str,
+) -> Request<Body> {
     Request::post("/messages/send")
         .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(json!({"correlationToken": token, "product": product, "role": role, "to": to, "text": "verified transport fixture"}).to_string()))
+        .body(Body::from(json!({"correlationToken": token, "product": product, "role": role, "to": to, "text": text}).to_string()))
         .unwrap()
 }
 
