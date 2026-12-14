@@ -2,7 +2,7 @@
 """Compare Rust Messages and the original .NET services on disposable loopback DBs.
 
 Requires .NET Release builds of Messages.Api and AccessControl.Api and a Rust
-release binary. Creates three PostgreSQL databases with createdb, never touches
+release binary. Creates new PostgreSQL databases with createdb, never touches
 an existing database other than connecting to create them. Leaves the new DBs
 and service logs for inspection; destroy the disposable cluster after use.
 """
@@ -113,11 +113,13 @@ def service(name, argv, port, settings, log_dir):
                     proc.wait()
 
 
-def dotnet_settings(port, db_port, db_user, database, **extra):
-    dsn = f"Host=127.0.0.1;Port={db_port};Database={database};Username={db_user};SSL Mode=Disable"
+def dotnet_settings(port, db_port, db_user, database, read_database=None, **extra):
+    def dsn(db):
+        return f"Host=127.0.0.1;Port={db_port};Database={db};Username={db_user};SSL Mode=Disable"
+
     return dict(ASPNETCORE_URLS=f"http://127.0.0.1:{port}", ASPNETCORE_ENVIRONMENT="Production",
-                AuthMode="required", Jwt__SigningKey=KEY, ConnectionStrings__CommandDb=dsn,
-                ConnectionStrings__ReadDb=dsn, Logging__LogLevel__Default="Warning", **extra)
+                AuthMode="required", Jwt__SigningKey=KEY, ConnectionStrings__CommandDb=dsn(database),
+                ConnectionStrings__ReadDb=dsn(read_database or database), Logging__LogLevel__Default="Warning", **extra)
 
 
 def grant(access, owner, mode, action, product, role, target):
@@ -165,21 +167,22 @@ def messages_metrics(base):
     return code, dict(contentType=content_type, metrics=schema)
 
 
-def reject_journal_append(psql, base, jwt, payload):
+def reject_journal_append(connections, base, jwt, payload):
     """Fault applied only to a newly created fixture database for this run."""
+    command_db, read_db = connections
     journal = '"ReadModel"."integration_events"'
     constraint = '"mrd_fixture_reject_append"'
     token_id = uuid.UUID(payload["correlationToken"])
-    psql(f"ALTER TABLE {journal} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
+    read_db(f"ALTER TABLE {journal} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
     try:
         code, reply = result(base, "/messages/send", jwt, payload)
         retry_code, retry = result(base, "/messages/send", jwt, payload)
-        durable = psql(f'''SELECT "Id" FROM "Commands"."DomainEvents"
-                          WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
-        journal_count = psql(f'''SELECT count(*) FROM {journal}
-                          WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{token_id}' ''')
+        durable = command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
+                                WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
+        journal_count = read_db(f'''SELECT count(*) FROM {journal}
+                                  WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{token_id}' ''')
     finally:
-        psql(f"ALTER TABLE {journal} DROP CONSTRAINT {constraint}")
+        read_db(f"ALTER TABLE {journal} DROP CONSTRAINT {constraint}")
     assert code == retry_code == 200 and reply["success"] and retry == reply, (code, reply, retry_code, retry)
     assert durable == [reply["messageId"]] and journal_count == "0", (durable, journal_count)
     return code, dict(success=True, retryStatus=retry_code, committedDomainEvents=len(durable), journalRows=int(journal_count))
@@ -329,12 +332,33 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     return cases
 
 
+def verify_store_placement(stores, split):
+    probe = '''SELECT current_database(),
+                      to_regclass('"Commands"."DomainEvents"') IS NOT NULL,
+                      to_regclass('"ReadModel"."messages"') IS NOT NULL,
+                      to_regclass('"ReadModel"."integration_events"') IS NOT NULL'''
+    result = {}
+    for host, (command, read) in zip(("dotnet", "rust"), stores, strict=True):
+        command_db, *command_flags = command(probe).split("|")
+        read_db, *read_flags = read(probe).split("|")
+        assert (command_db != read_db) == split, (host, command_db, read_db)
+        assert command_flags == (["t", "f", "f"] if split else ["t"] * 3), (host, command_flags)
+        assert read_flags == (["f", "t", "t"] if split else ["t"] * 3), (host, read_flags)
+        def tables(flags):
+            return [table for table, exists in zip(("DomainEvents", "messages", "integration_events"), flags, strict=True)
+                    if exists == "t"]
+        result[host] = dict(separateDatabases=split, commandTables=tables(command_flags), readTables=tables(read_flags))
+    print("MATCH Command/Read placement in " + ("separate databases" if split else "separate schemas of one database per host"))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chat", required=True, type=Path, help="original .NET checkout")
     parser.add_argument("--rust", required=True, type=Path, help="Rust release binary")
     parser.add_argument("--createdb", default="createdb")
     parser.add_argument("--psql", help="also test a journal append failure using this psql executable (new fixture DBs only)")
+    parser.add_argument("--split-stores", action="store_true", help="use distinct Command and Read databases for both hosts; requires --psql to verify table placement")
     parser.add_argument("--pg-port", required=True, type=int)
     parser.add_argument("--pg-user", required=True)
     parser.add_argument("--out", required=True, type=Path, help="new directory, outside source control")
@@ -342,20 +366,29 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", args.pg_user):
         parser.error("--pg-user must be a PostgreSQL identifier")
+    if args.split_stores and not args.psql:
+        parser.error("--split-stores requires --psql to verify table placement")
     chat, rust, out = args.chat.resolve(), args.rust.resolve(), args.out.resolve()
     suffix = uuid.uuid4().hex[:12]
-    database = {name: f"messages_compare_{name}_{suffix}" for name in ("access", "net", "rust")}
+    names = ["access", "net", "rust"]
+    if args.split_stores:
+        names += ["net_read", "rust_read"]
+    database = {name: f"messages_compare_{name}_{suffix}" for name in names}
     out.mkdir(parents=True, exist_ok=False)
     pg_connection = ["-h", "127.0.0.1", "-p", str(args.pg_port), "-U", args.pg_user, "-w"]
     for db in database.values():
         subprocess.run([args.createdb, *pg_connection, db], check=True)
+    if not args.split_stores:
+        database.update(net_read=database["net"], rust_read=database["rust"])
+
     def psql_on(db):
         def execute(statement):
             return subprocess.check_output([
                 args.psql, *pg_connection, "-d", db, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", statement,
             ], timeout=12, text=True).strip()
         return execute
-    fault_connections = [psql_on(database[name]) for name in ("net", "rust")] if args.psql else None
+    fault_connections = [(psql_on(database[name]), psql_on(database[f"{name}_read"]))
+                         for name in ("net", "rust")] if args.psql else None
     net_dll = chat / "src/Messages.Api/bin/Release/net8.0/Messages.Api.dll"
     access_dll = chat / "src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll"
     ports = allocate_listeners(3)
@@ -364,15 +397,20 @@ def main():
         access = services.enter_context(service("access", ["dotnet", access_dll], ports[0],
             dotnet_settings(ports[0], args.pg_port, args.pg_user, database["access"]), out))
         original = services.enter_context(service("net", ["dotnet", net_dll], ports[1],
-            dotnet_settings(ports[1], args.pg_port, args.pg_user, database["net"],
+            dotnet_settings(ports[1], args.pg_port, args.pg_user, database["net"], database["net_read"],
                 Services__AccessControl=f"{access}/", Services__AccessControlToken=machine, Sse__HeartbeatMs="250"), out))
-        dsn = f"postgres://{args.pg_user}@127.0.0.1:{args.pg_port}/{database['rust']}?sslmode=disable"
+        def dsn(name):
+            return f"postgres://{args.pg_user}@127.0.0.1:{args.pg_port}/{database[name]}?sslmode=disable"
+
         candidate = services.enter_context(service("rust", [rust], ports[2], dict(
-            DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_POSTGRES_URL=dsn,
-            CHAT_READ_POSTGRES_URL=dsn, CHAT_LISTEN_ADDR=f"127.0.0.1:{ports[2]}", CHAT_JWT_SIGNING_KEY=KEY,
+            DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_POSTGRES_URL=dsn("rust"),
+            CHAT_READ_POSTGRES_URL=dsn("rust_read"), CHAT_LISTEN_ADDR=f"127.0.0.1:{ports[2]}", CHAT_JWT_SIGNING_KEY=KEY,
             CHAT_ACCESS_CONTROL_URL=f"{access}/", CHAT_ACCESS_CONTROL_TOKEN=machine, CHAT_SSE_HEARTBEAT_MS="250"), out))
+        topology = verify_store_placement(fault_connections, args.split_stores) if fault_connections else None
         cases = compare(access, original, candidate, machine, fault_connections)
     (out / "wire.json").write_text(json.dumps(cases, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if topology:
+        (out / "topology.json").write_text(json.dumps(topology, indent=2) + "\n", encoding="utf-8")
     for name, result_pair in cases.items():
         print(f"{'MATCH' if result_pair['equal'] else 'DIFF'}: {name} (.NET {result_pair['dotnet'][0]}, Rust {result_pair['rust'][0]})")
     # The accepted Query API explicitly excludes scan-secrets. Keep the

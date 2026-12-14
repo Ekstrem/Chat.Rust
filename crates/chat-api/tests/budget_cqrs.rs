@@ -19,10 +19,7 @@ const EVENT_TYPE: &str = "chat.message-addressed.v1";
 #[tokio::test]
 #[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
 async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() {
-    let url = std::env::var("DTF_TEST_POSTGRES")
-        .expect("set DTF_TEST_POSTGRES for Budget CQRS acceptance");
-    let command = PgPool::connect(&url).await.unwrap();
-    let read = PgPool::connect(&url).await.unwrap();
+    let (command, read, separate_databases) = budget_test_pools().await;
     let host = build_budget_cqrs_host(
         command.clone(),
         read.clone(),
@@ -34,6 +31,12 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     )
     .await
     .unwrap();
+    if separate_databases {
+        let command_tables = store_tables(&command).await;
+        let read_tables = store_tables(&read).await;
+        assert_eq!(command_tables, (true, false, false));
+        assert_eq!(read_tables, (false, true, true));
+    }
     let app = host.router();
     let product = format!("BcqrsIT{}", Uuid::new_v4().simple());
 
@@ -196,10 +199,7 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
 #[tokio::test]
 #[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES and serial execution"]
 async fn budget_cqrs_recovers_journal_gap_after_acknowledging_the_committed_token() {
-    let url = std::env::var("DTF_TEST_POSTGRES")
-        .expect("set DTF_TEST_POSTGRES to a disposable database for this fault test");
-    let command = PgPool::connect(&url).await.unwrap();
-    let read = PgPool::connect(&url).await.unwrap();
+    let (command, read, _) = budget_test_pools().await;
     let host = build_budget_cqrs_host(
         command.clone(),
         read.clone(),
@@ -275,6 +275,33 @@ async fn budget_cqrs_recovers_journal_gap_after_acknowledging_the_committed_toke
     assert_eq!(restored["correlationId"], token.to_string());
     assert_eq!(frame(live.body_mut()).await, restored);
     assert_eq!(journal_count(&read, &product).await, 2);
+}
+
+async fn budget_test_pools() -> (PgPool, PgPool, bool) {
+    let command_url = std::env::var("DTF_TEST_POSTGRES")
+        .expect("set DTF_TEST_POSTGRES to a disposable database for this suite");
+    let read_url = match std::env::var("DTF_TEST_POSTGRES_READ") {
+        Ok(value) => Some(value),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => panic!("invalid DTF_TEST_POSTGRES_READ: {error}"),
+    };
+    let (command, read) = tokio::try_join!(
+        PgPool::connect(&command_url),
+        PgPool::connect(read_url.as_deref().unwrap_or(&command_url)),
+    )
+    .unwrap();
+    (command, read, read_url.is_some())
+}
+
+async fn store_tables(pool: &PgPool) -> (bool, bool, bool) {
+    sqlx::query_as(
+        r#"SELECT to_regclass('"Commands"."DomainEvents"') IS NOT NULL,
+        to_regclass('"ReadModel"."messages"') IS NOT NULL,
+        to_regclass('"ReadModel"."integration_events"') IS NOT NULL"#,
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 async fn journal_count(pool: &PgPool, product: &str) -> i64 {
