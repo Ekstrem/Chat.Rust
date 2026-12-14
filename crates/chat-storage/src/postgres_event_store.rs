@@ -11,7 +11,7 @@ use dtf_seedworks::{
     AsyncDomainEventHandler, DomainEventData, EventHandlerError, EventHandlerRole, RepositoryError,
 };
 
-use crate::{apply_event, PostgresChatReadStore};
+use crate::{apply_event, postgres_diagnostics::measure_postgres_stage, PostgresChatReadStore};
 
 /// Full Event Sourcing fold for persisted .NET-compatible entries.
 pub struct MessageEventStreamRehydrator {
@@ -63,8 +63,7 @@ impl AsyncDomainEventHandler<Chat> for PostgresMessageEventStoreHandler {
     }
 
     async fn handle(&self, event: Arc<DomainEventData<Chat>>) -> Result<(), EventHandlerError> {
-        self.store
-            .save(&event)
+        measure_postgres_stage("event_store", &event, self.store.save(&event))
             .await
             .map_err(|error| EventHandlerError::Failure(error.to_string()))
     }

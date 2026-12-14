@@ -1,3 +1,8 @@
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
+
 use axum::{
     body::Body,
     http::{header, Method, Request, StatusCode},
@@ -311,6 +316,15 @@ async fn postgres_backend_serves_the_same_http_contract() {
     let app = build_postgres_app(command_pool.clone(), read_pool, true)
         .await
         .unwrap();
+    let timing = TimingCapture::default();
+    let writer = timing.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_env_filter("chat_perf=debug")
+        .with_writer(move || writer.clone())
+        .finish();
+    let _trace = tracing::subscriber::set_default(subscriber);
     let product = format!("pg-{}", Uuid::new_v4().simple());
     let inbox_uri = format!("/messages/inbox?role=%40DO&product={product}");
     let (status, empty_inbox) = json_call(&app, get(&inbox_uri)).await;
@@ -323,10 +337,12 @@ async fn postgres_backend_serves_the_same_http_contract() {
     let text = format!("{prefix}: Привет, мир\t😀\r\nвторая строка");
     let mut payload = send_body(&text);
     payload["product"] = json!(product);
+    let token = payload["correlationToken"].as_str().unwrap().to_owned();
 
     let (send_status, sent) = json_call(&app, post("/messages/send", payload)).await;
     assert_eq!(send_status, StatusCode::OK);
     assert_eq!(sent["success"], true);
+    timing.assert_command_stages(&token, &prefix);
     let message_id = sent["messageId"].as_str().unwrap();
 
     // A GET must still complete when the only Event Store connection is busy.
@@ -386,6 +402,44 @@ async fn postgres_backend_serves_the_same_http_contract() {
         found[0]["text"].as_str().unwrap().as_bytes(),
         text.as_bytes()
     );
+}
+
+#[derive(Clone, Default)]
+struct TimingCapture(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for TimingCapture {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl TimingCapture {
+    fn assert_command_stages(&self, correlation_id: &str, body_marker: &str) {
+        let captured = self.0.lock().unwrap();
+        let output = std::str::from_utf8(captured.as_slice()).unwrap();
+        let events: Vec<_> = output
+            .lines()
+            .filter(|line| line.contains(correlation_id))
+            .collect();
+        assert_eq!(events.len(), 3, "{output}");
+        for (line, stage) in events
+            .iter()
+            .zip(["event_store", "read_projection", "http_command"])
+        {
+            assert!(line.contains(&format!("stage=\"{stage}\"")), "{line}");
+            assert!(line.contains("success=true"), "{line}");
+        }
+        assert!(events[0].contains("duration_ms="));
+        assert!(events[1].contains("duration_ms="));
+        assert!(events[2].contains("application_ms="));
+        assert!(events[2].contains("shared_projection_wait_ms="));
+        assert!(!output.contains(body_marker));
+    }
 }
 
 fn send_body(text: &str) -> Value {

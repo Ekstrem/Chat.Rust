@@ -259,6 +259,7 @@ dependencies = [
  "dtf-seedworks",
  "sqlx",
  "tokio",
+ "tracing",
  "uuid",
 ]
 

@@ -2,6 +2,7 @@
 //! implementation; PostgreSQL adapters reuse the same pure projection mapping.
 
 mod in_memory;
+mod postgres_diagnostics;
 mod postgres_event_store;
 mod postgres_projection;
 mod postgres_read;

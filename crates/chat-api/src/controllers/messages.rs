@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, future::Future, time::Instant};
 
 use axum::{
     extract::{
@@ -10,7 +10,8 @@ use axum::{
     Json,
 };
 use chat_application::{
-    AddAttachmentCommand, ChatOperationResult, ReadMessageCommand, SearchQuery, SendMessageCommand,
+    AddAttachmentCommand, ApplicationError, ChatOperationResult, ReadMessageCommand, SearchQuery,
+    SendMessageCommand,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -83,9 +84,11 @@ pub(super) async fn send(
     }
     identity.require_self(&request.product, &request.role)?;
 
-    let result = state
-        .commands
-        .send_message(SendMessageCommand {
+    finish_command(
+        &state,
+        "SendMessage",
+        request.correlation_token,
+        state.commands.send_message(SendMessageCommand {
             correlation_token: request.correlation_token,
             product: request.product,
             role: request.role,
@@ -94,13 +97,9 @@ pub(super) async fn send(
             attachments: request.attachments,
             reply_to: request.reply_to,
             extended_fields: request.extended_fields,
-        })
-        .await;
-    state.bus.wait_for_idle().await;
-
-    result
-        .map(command_response)
-        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
+        }),
+    )
+    .await
 }
 
 pub(super) async fn add_attachment(
@@ -116,20 +115,18 @@ pub(super) async fn add_attachment(
     }
     identity.require_self("", &request.role)?;
 
-    let result = state
-        .commands
-        .add_attachment(AddAttachmentCommand {
+    finish_command(
+        &state,
+        "AddAttachment",
+        request.correlation_token,
+        state.commands.add_attachment(AddAttachmentCommand {
             correlation_token: request.correlation_token,
             message_id,
             attachment_id: request.attachment_id,
             role: request.role,
-        })
-        .await;
-    state.bus.wait_for_idle().await;
-
-    result
-        .map(command_response)
-        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
+        }),
+    )
+    .await
 }
 
 pub(super) async fn read_message(
@@ -146,19 +143,17 @@ pub(super) async fn read_message(
     let (role, product) = reader_identity(&request.addressee);
     identity.require_self(product.unwrap_or(""), role)?;
 
-    let result = state
-        .commands
-        .read_message(ReadMessageCommand {
+    finish_command(
+        &state,
+        "ReadMessage",
+        request.correlation_token,
+        state.commands.read_message(ReadMessageCommand {
             correlation_token: request.correlation_token,
             message_id,
             addressee: request.addressee,
-        })
-        .await;
-    state.bus.wait_for_idle().await;
-
-    result
-        .map(command_response)
-        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
+        }),
+    )
+    .await
 }
 
 pub(super) async fn inbox(
@@ -255,6 +250,35 @@ pub(super) async fn last_timestamp(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::OK, Json(timestamp)).into_response())
+}
+
+async fn finish_command(
+    state: &AppState,
+    operation: &'static str,
+    correlation_id: Uuid,
+    completion: impl Future<Output = Result<ChatOperationResult, ApplicationError>>,
+) -> Result<Response, ApiError> {
+    let started = tracing::enabled!(target: "chat_perf", tracing::Level::DEBUG).then(Instant::now);
+    let result = completion.await;
+    let completed = started.map(|clock| clock.elapsed());
+    // Preserve the Single HTTP read-after-write contract. This is a shared
+    // barrier, not the duration of this command's own projection.
+    state.bus.wait_for_idle().await;
+    if let Some((started, completed)) = started.zip(completed) {
+        tracing::debug!(
+            target: "chat_perf",
+            stage = "http_command",
+            operation,
+            %correlation_id,
+            application_ms = completed.as_secs_f64() * 1_000.0,
+            shared_projection_wait_ms = started.elapsed().saturating_sub(completed).as_secs_f64() * 1_000.0,
+            success = result.as_ref().is_ok_and(|value| value.success),
+            "Messages benchmark timing"
+        );
+    }
+    result
+        .map(command_response)
+        .map_err(|error| ApiError::command_internal(error, correlation_id))
 }
 
 fn command_response(result: ChatOperationResult) -> Response {

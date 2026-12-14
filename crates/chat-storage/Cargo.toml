@@ -18,4 +18,5 @@ dtf-readrepo-postgres.workspace = true
 dtf-commandrepo-postgres.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 tokio.workspace = true
+tracing = "0.1"
 uuid.workspace = true

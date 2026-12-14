@@ -13,6 +13,7 @@ use sqlx::{PgConnection, PgPool};
 
 use crate::{
     build_inbox_rows, build_message,
+    postgres_diagnostics::measure_postgres_stage,
     postgres_read::{
         load_inbox_row_by_target, load_last_read_by_target, load_message_by_id, upsert_inbox_row,
         upsert_last_read, upsert_message,
@@ -249,10 +250,14 @@ impl AsyncDomainEventHandler<Chat> for PostgresMessageEventHandler {
     }
 
     async fn handle(&self, event: Arc<DomainEventData<Chat>>) -> Result<(), EventHandlerError> {
-        self.writer
-            .project_with_history(&event, Some(&self.history))
-            .await
-            .map_err(|error| EventHandlerError::Failure(error.to_string()))
+        measure_postgres_stage(
+            "read_projection",
+            &event,
+            self.writer
+                .project_with_history(&event, Some(&self.history)),
+        )
+        .await
+        .map_err(|error| EventHandlerError::Failure(error.to_string()))
     }
 }
 
