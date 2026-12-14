@@ -150,7 +150,27 @@ def event(response):
     raise AssertionError("SSE event missing")
 
 
-def compare(access, dotnet, rust, machine):
+def reject_journal_append(psql, base, jwt, payload):
+    """Fault applied only to a newly created fixture database for this run."""
+    journal = '"ReadModel"."integration_events"'
+    constraint = '"mrd_fixture_reject_append"'
+    token_id = uuid.UUID(payload["correlationToken"])
+    psql(f"ALTER TABLE {journal} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
+    try:
+        code, reply = result(base, "/messages/send", jwt, payload)
+        retry_code, retry = result(base, "/messages/send", jwt, payload)
+        durable = psql(f'''SELECT "Id" FROM "Commands"."DomainEvents"
+                          WHERE "CorrelationToken" = '{token_id}' ''').splitlines()
+        journal_count = psql(f'''SELECT count(*) FROM {journal}
+                          WHERE COALESCE("Payload"->>'correlationId', "Payload"->>'CorrelationId') = '{token_id}' ''')
+    finally:
+        psql(f"ALTER TABLE {journal} DROP CONSTRAINT {constraint}")
+    assert code == retry_code == 200 and reply["success"] and retry == reply, (code, reply, retry_code, retry)
+    assert durable == [reply["messageId"]] and journal_count == "0", (durable, journal_count)
+    return code, dict(success=True, retryStatus=retry_code, committedDomainEvents=len(durable), journalRows=int(journal_count))
+
+
+def compare(access, dotnet, rust, machine, fault_connections=None):
     source, peer, role = "Chat", "Peer", "@BE"
     target = f"@DO@{peer}"
     owner, author, reader = token(source, "@EX"), token(source, role), token(peer, "@DO")
@@ -261,6 +281,12 @@ def compare(access, dotnet, rust, machine):
     assert published[0] == published[1], published
     assert published[0][2] == dict(eventType="chat.message-addressed.v1", product=source, **{"from": role, "to": target})
     print("MATCH authenticated send/retry, SSE live/replay and cross-product inbox with original AccessControl")
+    if fault_connections:
+        fixture = command(text="Fixture: journal append rejected")
+        record("success_after_domain_commit_despite_journal_failure", *(
+            reject_journal_append(psql, base, author, fixture)
+            for psql, base in zip(fault_connections, endpoints, strict=True)
+        ))
 
     grant(access, owner, "write", "revoke", source, role, target)
     grant(access, owner, "read", "revoke", source, role, peer)
@@ -279,6 +305,7 @@ def main():
     parser.add_argument("--chat", required=True, type=Path, help="original .NET checkout")
     parser.add_argument("--rust", required=True, type=Path, help="Rust release binary")
     parser.add_argument("--createdb", default="createdb")
+    parser.add_argument("--psql", help="also test a journal append failure using this psql executable (new fixture DBs only)")
     parser.add_argument("--pg-port", required=True, type=int)
     parser.add_argument("--pg-user", required=True)
     parser.add_argument("--out", required=True, type=Path, help="new directory, outside source control")
@@ -290,8 +317,16 @@ def main():
     suffix = uuid.uuid4().hex[:12]
     database = {name: f"messages_compare_{name}_{suffix}" for name in ("access", "net", "rust")}
     out.mkdir(parents=True, exist_ok=False)
+    pg_connection = ["-h", "127.0.0.1", "-p", str(args.pg_port), "-U", args.pg_user, "-w"]
     for db in database.values():
-        subprocess.run([args.createdb, "-h", "127.0.0.1", "-p", str(args.pg_port), "-U", args.pg_user, "-w", db], check=True)
+        subprocess.run([args.createdb, *pg_connection, db], check=True)
+    def psql_on(db):
+        def execute(statement):
+            return subprocess.check_output([
+                args.psql, *pg_connection, "-d", db, "-XqAt", "-v", "ON_ERROR_STOP=1", "-c", statement,
+            ], timeout=12, text=True).strip()
+        return execute
+    fault_connections = [psql_on(database[name]) for name in ("net", "rust")] if args.psql else None
     net_dll = chat / "src/Messages.Api/bin/Release/net8.0/Messages.Api.dll"
     access_dll = chat / "src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll"
     ports = allocate_listeners(3)
@@ -307,7 +342,7 @@ def main():
             DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_POSTGRES_URL=dsn,
             CHAT_READ_POSTGRES_URL=dsn, CHAT_LISTEN_ADDR=f"127.0.0.1:{ports[2]}", CHAT_JWT_SIGNING_KEY=KEY,
             CHAT_ACCESS_CONTROL_URL=f"{access}/", CHAT_ACCESS_CONTROL_TOKEN=machine, CHAT_SSE_HEARTBEAT_MS="250"), out))
-        cases = compare(access, original, candidate, machine)
+        cases = compare(access, original, candidate, machine, fault_connections)
     (out / "wire.json").write_text(json.dumps(cases, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for name, result_pair in cases.items():
         print(f"{'MATCH' if result_pair['equal'] else 'DIFF'}: {name} (.NET {result_pair['dotnet'][0]}, Rust {result_pair['rust'][0]})")

@@ -88,6 +88,11 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
         .unwrap();
     assert_eq!(status, StatusCode::OK);
     assert_eq!(sent["success"], true);
+    assert_eq!(
+        journal_count(&read, &product).await,
+        1,
+        "journal must be committed at HTTP 200"
+    );
 
     let first = frame(live.body_mut()).await;
     assert_eq!(first["messageId"], sent["messageId"]);
@@ -175,6 +180,90 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     assert_eq!(journal_count(&read, &product).await, 2);
     let mut recovered = subscribe(&app, &product, Some(first_cursor)).await;
     assert_eq!(frame(recovered.body_mut()).await, second);
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES and serial execution"]
+async fn budget_cqrs_recovers_journal_gap_after_acknowledging_the_committed_token() {
+    let url = std::env::var("DTF_TEST_POSTGRES")
+        .expect("set DTF_TEST_POSTGRES to a disposable database for this fault test");
+    let command = PgPool::connect(&url).await.unwrap();
+    let read = PgPool::connect(&url).await.unwrap();
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions {
+            notification_heartbeat: Duration::ZERO,
+            ..Default::default()
+        },
+        BudgetCqrsSecurity::bypass(),
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let product = format!("JournalGapIT{}", Uuid::new_v4().simple());
+
+    let mut live = subscribe(&app, &product, None).await;
+    assert_eq!(live.status(), StatusCode::OK);
+    let anchor = message(
+        &product,
+        Uuid::new_v4(),
+        "before journal interruption",
+        "@DO",
+    );
+    assert_eq!(call(&app, anchor).await.0, StatusCode::OK);
+    let anchor_pointer = frame(live.body_mut()).await;
+
+    // Force the actual PostgreSQL journal append to fail, not the domain write.
+    // Existing journal rows and replay cursor are left intact.
+    sqlx::query(r#"ALTER TABLE "ReadModel"."integration_events" ADD CONSTRAINT "mrd_fixture_reject_append" CHECK (false) NOT VALID"#)
+        .execute(&read).await.unwrap();
+    let token = Uuid::new_v4();
+    let (status, body) = call(
+        &app,
+        message(&product, token, "committed before journal failure", "@DO"),
+    )
+    .await;
+    let (retry_status, retry) = call(
+        &app,
+        message(&product, token, "committed before journal failure", "@DO"),
+    )
+    .await;
+    let rows: Vec<Uuid> = sqlx::query_scalar(
+        r#"SELECT "Id" FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1"#,
+    )
+    .bind(token)
+    .fetch_all(&command)
+    .await
+    .unwrap();
+    let incomplete_count = journal_count(&read, &product).await;
+    sqlx::query(r#"ALTER TABLE "ReadModel"."integration_events" DROP CONSTRAINT "mrd_fixture_reject_append""#)
+        .execute(&read).await.unwrap();
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "domain-commit recovery acknowledges the persisted token as .NET does"
+    );
+    assert_eq!(body["success"], true);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(body["messageId"], rows[0].to_string());
+    assert_eq!(retry_status, StatusCode::OK);
+    assert_eq!(retry, body);
+    assert_eq!(
+        incomplete_count, 1,
+        "only the anchor is journaled before recovery"
+    );
+
+    host.repair_notification_log().await.unwrap();
+    host.repair_notification_log().await.unwrap();
+    let mut replay = subscribe(&app, &product, anchor_pointer["eventId"].as_str()).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let restored = frame(replay.body_mut()).await;
+    assert_eq!(restored["messageId"], body["messageId"]);
+    assert_eq!(restored["correlationId"], token.to_string());
+    assert_eq!(frame(live.body_mut()).await, restored);
+    assert_eq!(journal_count(&read, &product).await, 2);
 }
 
 async fn journal_count(pool: &PgPool, product: &str) -> i64 {
