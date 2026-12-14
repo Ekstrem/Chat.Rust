@@ -2,6 +2,8 @@
 
 mod controllers;
 mod identity;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 

@@ -1,5 +1,10 @@
+# syntax=docker/dockerfile:1
+# Supply the sibling checkout as a named build context:
+# docker build --build-context dtf-libs=../DigiTFactory.Rust.Libraries .
 FROM rust:bookworm AS build
 WORKDIR /src
+COPY --from=dtf-libs /Cargo.toml /DigiTFactory.Rust.Libraries/Cargo.toml
+COPY --from=dtf-libs /crates/ /DigiTFactory.Rust.Libraries/crates/
 COPY . .
 RUN cargo build --release --locked -p chat-api
 
@@ -13,5 +18,5 @@ USER chat
 ENV CHAT_LISTEN_ADDR=0.0.0.0:8080
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=2s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:8080/health || exit 1
+    CMD curl --fail --silent http://127.0.0.1:8080/hc || exit 1
 ENTRYPOINT ["chat-api"]

@@ -16,7 +16,10 @@ services:
       - chat-rust-pg:/var/lib/postgresql/data
 
   chat:
-    build: .
+    build:
+      context: .
+      additional_contexts:
+        dtf-libs: ../DigiTFactory.Rust.Libraries
     environment:
       CHAT_LISTEN_ADDR: 0.0.0.0:8080
       CHAT_ALLOW_ANONYMOUS: "true"

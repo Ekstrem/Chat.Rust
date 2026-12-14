@@ -1,13 +1,14 @@
 mod messages;
 
 use axum::{
-    http::StatusCode,
+    http::{HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::Serialize;
 use serde_json::json;
+use uuid::Uuid;
 
 use crate::AppState;
 
@@ -38,6 +39,7 @@ async fn health() -> Json<serde_json::Value> {
 pub(crate) struct ApiError {
     status: StatusCode,
     reasons: Vec<String>,
+    correlation_id: Option<Uuid>,
 }
 
 impl ApiError {
@@ -57,10 +59,22 @@ impl ApiError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
     }
 
+    pub(crate) fn command_internal(error: impl std::fmt::Display, correlation_id: Uuid) -> Self {
+        tracing::error!(%correlation_id, %error, "Messages command failed");
+        Self {
+            correlation_id: Some(correlation_id),
+            ..Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "внутренняя ошибка сервиса",
+            )
+        }
+    }
+
     fn new(status: StatusCode, reason: impl Into<String>) -> Self {
         Self {
             status,
             reasons: vec![reason.into()],
+            correlation_id: None,
         }
     }
 }
@@ -72,12 +86,19 @@ struct ErrorResponse {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             Json(ErrorResponse {
                 reasons: self.reasons,
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(id) = self.correlation_id {
+            response.headers_mut().insert(
+                "x-correlation-id",
+                HeaderValue::from_str(&id.to_string()).expect("UUID is a valid header value"),
+            );
+        }
+        response
     }
 }

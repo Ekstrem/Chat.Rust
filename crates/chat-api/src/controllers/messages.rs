@@ -98,7 +98,9 @@ pub(super) async fn send(
         .await;
     state.bus.wait_for_idle().await;
 
-    result.map(command_response).map_err(ApiError::internal)
+    result
+        .map(command_response)
+        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
 }
 
 pub(super) async fn add_attachment(
@@ -125,7 +127,9 @@ pub(super) async fn add_attachment(
         .await;
     state.bus.wait_for_idle().await;
 
-    result.map(command_response).map_err(ApiError::internal)
+    result
+        .map(command_response)
+        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
 }
 
 pub(super) async fn read_message(
@@ -152,7 +156,9 @@ pub(super) async fn read_message(
         .await;
     state.bus.wait_for_idle().await;
 
-    result.map(command_response).map_err(ApiError::internal)
+    result
+        .map(command_response)
+        .map_err(|error| ApiError::command_internal(error, request.correlation_token))
 }
 
 pub(super) async fn inbox(
