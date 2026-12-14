@@ -57,10 +57,11 @@ pub async fn build_single_app(allow_anonymous: bool) -> Router {
 /// The InMemory bus is still the Single-process transport; distributed profiles
 /// plug in a different EventBus implementation without changing controllers.
 pub async fn build_postgres_app(
-    pool: sqlx::PgPool,
+    command_pool: sqlx::PgPool,
+    read_pool: sqlx::PgPool,
     allow_anonymous: bool,
 ) -> Result<Router, dtf_seedworks::RepositoryError> {
-    let store = PostgresChatStore::new(pool);
+    let store = PostgresChatStore::new(command_pool, read_pool);
     store.migrate().await?;
     let bus = Arc::new(InMemoryEventBus::<Chat>::new());
     bus.subscribe(Arc::new(store.durable_handler()))

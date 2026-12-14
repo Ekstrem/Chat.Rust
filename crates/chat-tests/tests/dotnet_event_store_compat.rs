@@ -44,7 +44,7 @@ async fn dotnet_event_store_row_rehydrates_and_projects_in_rust() {
     .bind(version)
     .bind(token)
     .bind(envelope)
-    .execute(store.pool())
+    .execute(store.event_store().pool())
     .await
     .unwrap();
 

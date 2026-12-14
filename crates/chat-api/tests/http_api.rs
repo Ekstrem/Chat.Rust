@@ -296,13 +296,21 @@ async fn send_rejects_malformed_utf8_and_disallowed_control_characters() {
 async fn postgres_backend_serves_the_same_http_contract() {
     let url = std::env::var("DTF_TEST_POSTGRES")
         .expect("set DTF_TEST_POSTGRES for the explicit PostgreSQL API test");
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let command_pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(std::time::Duration::from_secs(3))
+        .connect(&url)
+        .await
+        .unwrap();
+    let read_pool = sqlx::PgPool::connect(&url).await.unwrap();
     let encoding: String = sqlx::query_scalar("SHOW server_encoding")
-        .fetch_one(&pool)
+        .fetch_one(&read_pool)
         .await
         .unwrap();
     assert_eq!(encoding, "UTF8");
-    let app = build_postgres_app(pool, true).await.unwrap();
+    let app = build_postgres_app(command_pool.clone(), read_pool, true)
+        .await
+        .unwrap();
     let product = format!("pg-{}", Uuid::new_v4().simple());
     let inbox_uri = format!("/messages/inbox?role=%40DO&product={product}");
     let (status, empty_inbox) = json_call(&app, get(&inbox_uri)).await;
@@ -321,9 +329,12 @@ async fn postgres_backend_serves_the_same_http_contract() {
     assert_eq!(sent["success"], true);
     let message_id = sent["messageId"].as_str().unwrap();
 
+    // A GET must still complete when the only Event Store connection is busy.
+    let busy_command_connection = command_pool.acquire().await.unwrap();
     let (recent_status, recent) =
         json_call(&app, get(&format!("/messages/recent?product={product}"))).await;
     assert_eq!(recent_status, StatusCode::OK);
+    drop(busy_command_connection);
     assert_eq!(recent["messages"].as_array().unwrap().len(), 1);
     let recent_message = &recent["messages"][0];
     assert_eq!(recent_message["messageId"], message_id);

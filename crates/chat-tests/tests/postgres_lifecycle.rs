@@ -128,7 +128,13 @@ async fn postgres_full_lifecycle_idempotency_and_rebuild() {
         Some(inbox.read_up_to)
     );
 
-    let before = snapshot(store.pool(), sent.message_id, &product, &recipient_product).await;
+    let before = snapshot(
+        store.read_store().pool(),
+        sent.message_id,
+        &product,
+        &recipient_product,
+    )
+    .await;
     assert_eq!(before.1.len(), 2);
     assert_eq!(before.2.len(), 2);
     let recipient_row = before.1.iter().find(|row| row["Role"] == "@DO").unwrap();
@@ -144,7 +150,13 @@ async fn postgres_full_lifecycle_idempotency_and_rebuild() {
             assert_eq!(count, previous);
         }
         assert_eq!(
-            snapshot(store.pool(), sent.message_id, &product, &recipient_product).await,
+            snapshot(
+                store.read_store().pool(),
+                sent.message_id,
+                &product,
+                &recipient_product
+            )
+            .await,
             before,
             "incremental and clean Rebuild must yield the same messages, inbox and cursors"
         );

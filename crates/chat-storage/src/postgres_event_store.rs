@@ -72,19 +72,18 @@ impl AsyncDomainEventHandler<Chat> for PostgresMessageEventStoreHandler {
 
 /// Composition root for PostgreSQL-backed Chat Single deployment.
 pub struct PostgresChatStore {
-    pool: sqlx::PgPool,
     event_store: PostgresEventStore<Chat>,
     read_store: PostgresChatReadStore,
     serializer: dtf_seedworks::JsonEnvelopeValueObjectSerializer,
 }
 
 impl PostgresChatStore {
-    pub fn new(pool: sqlx::PgPool) -> Self {
+    /// Keep separate connection budgets even when both stores use the same database.
+    pub fn new(command_pool: sqlx::PgPool, read_pool: sqlx::PgPool) -> Self {
         let serializer = chat_value_object_serializer();
-        let event_store = PostgresEventStore::new(pool.clone(), serializer.clone());
-        let read_store = PostgresChatReadStore::new(pool.clone());
+        let event_store = PostgresEventStore::new(command_pool, serializer.clone());
+        let read_store = PostgresChatReadStore::new(read_pool);
         Self {
-            pool,
             event_store,
             read_store,
             serializer,
@@ -92,7 +91,9 @@ impl PostgresChatStore {
     }
 
     pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
-        sqlx::PgPool::connect(url).await.map(Self::new)
+        let (command_pool, read_pool) =
+            tokio::try_join!(sqlx::PgPool::connect(url), sqlx::PgPool::connect(url))?;
+        Ok(Self::new(command_pool, read_pool))
     }
 
     pub async fn migrate(&self) -> Result<(), RepositoryError> {
@@ -101,10 +102,6 @@ impl PostgresChatStore {
             .migrate()
             .await
             .map_err(|error| RepositoryError::Failure(error.to_string()))
-    }
-
-    pub fn pool(&self) -> &sqlx::PgPool {
-        &self.pool
     }
 
     pub fn read_store(&self) -> &PostgresChatReadStore {
@@ -127,7 +124,10 @@ impl PostgresChatStore {
     }
 
     pub fn projection_writer(&self) -> crate::PostgresMessageProjectionWriter {
-        crate::PostgresMessageProjectionWriter::new(self.pool.clone(), self.serializer.clone())
+        crate::PostgresMessageProjectionWriter::new(
+            self.read_store.pool().clone(),
+            self.serializer.clone(),
+        )
     }
 
     pub fn projection_handler(&self) -> crate::PostgresMessageEventHandler {

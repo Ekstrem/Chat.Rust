@@ -17,15 +17,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|value| value.parse::<bool>().ok())
         .unwrap_or(true);
 
-    let app = match env::var("CHAT_POSTGRES_URL") {
-        Ok(url) => {
-            let pool = sqlx::PgPool::connect(&url).await?;
-            build_postgres_app(pool, allow_anonymous).await?
-        }
-        Err(_) => build_single_app(allow_anonymous).await,
+    let command_url = optional_env("CHAT_POSTGRES_URL")?;
+    let read_url = optional_env("CHAT_READ_POSTGRES_URL")?;
+    let app = if let Some(command_url) = command_url.as_deref() {
+        let (command_pool, read_pool) = tokio::try_join!(
+            sqlx::PgPool::connect(command_url),
+            sqlx::PgPool::connect(read_url.as_deref().unwrap_or(command_url)),
+        )?;
+        build_postgres_app(command_pool, read_pool, allow_anonymous).await?
+    } else if read_url.is_some() {
+        return Err("CHAT_READ_POSTGRES_URL requires CHAT_POSTGRES_URL".into());
+    } else {
+        build_single_app(allow_anonymous).await
     };
     let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
     tracing::info!(address = %listen_addr, allow_anonymous, "Chat Single API listening");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn optional_env(name: &str) -> Result<Option<String>, env::VarError> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
