@@ -43,7 +43,10 @@ async fn send_when_durable_append_fails_returns_500_with_command_correlation_id(
         queries: queries.clone(),
         single_projection_barrier: Some(bus),
         notifications: None,
-        allow_anonymous: true,
+        auth: identity::AuthPolicy::LegacyHeaders {
+            allow_anonymous: true,
+        },
+        access_verdict: None,
     });
     let token = Uuid::new_v4();
     let request = Request::post("/messages/send")

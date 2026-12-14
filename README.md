@@ -43,11 +43,21 @@ before returning; materialized views update asynchronously. Allow for read lag.
 supports live delivery and `Last-Event-ID` replay. `CHAT_SSE_HEARTBEAT_MS` defaults
 to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`.
 
-This is not a production replacement. Only the isolated bypass path is supported
-in this profile; JWT/AccessControl and remaining API parity must be verified
-separately. `ALL@product` matches the current .NET runtime pending resolution of the
-canvas discrepancy. SSE reads the journal in bounded PostgreSQL pages rather than
-using the .NET channel hub. Do not mix .NET and Rust writers in the same journal.
+For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
+`AuthMode=required`. Provide the HS256 signing key via `CHAT_JWT_SIGNING_KEY`
+(or `Jwt__SigningKey`), the machine bearer via `CHAT_ACCESS_CONTROL_TOKEN`
+(or `Services__AccessControlToken`), and the upstream URL via
+`CHAT_ACCESS_CONTROL_URL` (or `Services__AccessControl`, default
+`http://127.0.0.1:8092/`). `AuthMode=optional` has the same behavior for Messages:
+only the health routes are anonymous; registration belongs to another service.
+Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
+bypass run to compare against the original bypass benchmark.
+
+This is not yet a production replacement. The authenticated request flow is
+verified against a local test verdict peer; there is no stand acceptance here.
+`ALL@product` notifications match the current .NET runtime pending resolution of
+the canvas discrepancy. SSE reads the journal in bounded PostgreSQL pages rather
+than using the .NET channel hub. Do not mix .NET and Rust writers in the same journal.
 
 ## HTTP API (Single profile)
 

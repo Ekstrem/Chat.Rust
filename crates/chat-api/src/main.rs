@@ -1,6 +1,10 @@
-use std::{env, time::Duration};
+use std::{env, sync::Arc, time::Duration};
 
-use chat_api::{build_budget_cqrs_host, build_postgres_app, build_single_app, BudgetCqrsOptions};
+use chat_api::{
+    build_budget_cqrs_host, build_postgres_app, build_single_app, BudgetCqrsOptions,
+    BudgetCqrsSecurity,
+};
+use chat_storage::HttpAccessVerdictClient;
 use dtf_crosscutting::DeploymentProfile;
 use tracing_subscriber::EnvFilter;
 
@@ -21,9 +25,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if profile == DeploymentProfile::BudgetCqrs {
         let command = command_url.ok_or("BudgetCqrs requires CHAT_POSTGRES_URL")?;
         let read = read_url.ok_or("BudgetCqrs requires CHAT_READ_POSTGRES_URL")?;
-        if allow_anonymous != Some(true) {
-            return Err("BudgetCqrs benchmark host requires explicit CHAT_ALLOW_ANONYMOUS=true; authenticated mode is not available".into());
-        }
+        let security = budget_security(allow_anonymous)?;
+        let bypass_auth = security.is_bypass();
         let mut options = BudgetCqrsOptions::default();
         if let Some(value) = optional_env("CHAT_SSE_HEARTBEAT_MS")? {
             options.notification_heartbeat = Duration::from_millis(value.parse()?);
@@ -35,11 +38,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             sqlx::PgPool::connect(&command),
             sqlx::PgPool::connect(&read),
         )?;
-        let host = build_budget_cqrs_host(command_pool, read_pool, options).await?;
+        let host = build_budget_cqrs_host(command_pool, read_pool, options, security).await?;
         let listen_addr =
             optional_env("CHAT_LISTEN_ADDR")?.unwrap_or_else(|| "127.0.0.1:8090".to_owned());
         let listener = tokio::net::TcpListener::bind(&listen_addr).await?;
-        tracing::info!(address = %listen_addr, %profile, "Messages benchmark host listening (explicit auth bypass)");
+        tracing::info!(address = %listen_addr, %profile, bypass_auth, "Messages host listening");
         host.serve(listener, shutdown_signal()).await?;
         return Ok(());
     }
@@ -64,6 +67,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listen_addr, allow_anonymous, "Chat Single API listening");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn budget_security(
+    allow_anonymous: Option<bool>,
+) -> Result<BudgetCqrsSecurity, Box<dyn std::error::Error>> {
+    let mode = optional_env("AuthMode")?.map(|value| value.trim().to_ascii_lowercase());
+    let bypass = match mode.as_deref() {
+        None => allow_anonymous.unwrap_or(false),
+        Some("bypass") => true,
+        // Messages does not have anonymous onboarding routes. In both of
+        // these modes the business and notification routes require JWT.
+        Some("required" | "optional") => false,
+        _ => return Err("AuthMode must be bypass, required or optional".into()),
+    };
+    if bypass {
+        return Ok(BudgetCqrsSecurity::bypass());
+    }
+    let key = optional_env("CHAT_JWT_SIGNING_KEY")?
+        .or(optional_env("Jwt__SigningKey")?)
+        .ok_or("BudgetCqrs JWT requires CHAT_JWT_SIGNING_KEY (or Jwt__SigningKey)")?;
+    let token = optional_env("CHAT_ACCESS_CONTROL_TOKEN")?
+        .or(optional_env("Services__AccessControlToken")?)
+        .ok_or(
+            "BudgetCqrs JWT requires CHAT_ACCESS_CONTROL_TOKEN (or Services__AccessControlToken)",
+        )?;
+    let url = optional_env("CHAT_ACCESS_CONTROL_URL")?
+        .or(optional_env("Services__AccessControl")?)
+        .unwrap_or_else(|| "http://127.0.0.1:8092/".to_owned());
+    let access = HttpAccessVerdictClient::new(&url, &token)?;
+    Ok(BudgetCqrsSecurity::required(&key, Arc::new(access))?)
 }
 
 async fn shutdown_signal() {

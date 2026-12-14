@@ -1,9 +1,13 @@
 //! Chat application services. Commands use the domain; queries use only Read Store.
 
+mod access;
+mod authorize;
 mod commands;
 mod operation_result;
 mod queries;
 
+pub use access::{AccessVerdict, AccessVerdictClient};
+pub use authorize::{prepare_recipients, require_write_verdicts, AuthorizedRecipients};
 pub use commands::{
     AddAttachmentCommand, ApplicationError, ChatCommands, ReadMessageCommand, SendMessageCommand,
 };

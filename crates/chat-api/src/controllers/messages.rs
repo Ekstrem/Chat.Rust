@@ -10,13 +10,17 @@ use axum::{
     Json,
 };
 use chat_application::{
-    AddAttachmentCommand, ApplicationError, ChatOperationResult, ReadMessageCommand, SearchQuery,
-    SendMessageCommand,
+    prepare_recipients, require_write_verdicts, AddAttachmentCommand, ApplicationError,
+    ChatOperationResult, ReadMessageCommand, SearchQuery, SendMessageCommand,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::{controllers::ApiError, identity::identity, AppState};
+use crate::{
+    controllers::ApiError,
+    identity::{identity, AuthPolicy, ChatIdentity},
+    AppState,
+};
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -78,11 +82,27 @@ pub(super) async fn send(
     payload: Result<Json<SendMessageRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let identity = identity(&state, &headers)?;
-    let Json(request) = payload.map_err(json_error)?;
+    let Json(mut request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
         return Ok(empty_correlation_token_response());
     }
     identity.require_self(&request.product, &request.role)?;
+    if matches!(&state.auth, AuthPolicy::Budget(_)) {
+        let recipients = prepare_recipients(&request.to, &request.product)
+            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        if let Some(access) = &state.access_verdict {
+            require_write_verdicts(
+                access.as_ref(),
+                identity.product(),
+                identity.role(),
+                &recipients,
+            )
+            .await
+            .map_err(ApiError::write_denied)?;
+            request.role = identity.role().to_owned();
+        }
+        request.to = recipients.address;
+    }
 
     finish_command(
         &state,
@@ -114,6 +134,11 @@ pub(super) async fn add_attachment(
         return Ok(empty_correlation_token_response());
     }
     identity.require_self("", &request.role)?;
+    let role = if state.access_verdict.is_some() {
+        identity.role().to_owned()
+    } else {
+        request.role
+    };
 
     finish_command(
         &state,
@@ -123,7 +148,7 @@ pub(super) async fn add_attachment(
             correlation_token: request.correlation_token,
             message_id,
             attachment_id: request.attachment_id,
-            role: request.role,
+            role,
         }),
     )
     .await
@@ -142,16 +167,30 @@ pub(super) async fn read_message(
     }
     let (role, product) = reader_identity(&request.addressee);
     identity.require_self(product.unwrap_or(""), role)?;
+    let verified = state.access_verdict.is_some();
+    let addressee = if verified {
+        if product.is_some_and(|value| value.trim().is_empty()) {
+            return Err(ApiError::bad_request(
+                "addressee: product не может быть пустым",
+            ));
+        }
+        format!("{}@{}", identity.role(), identity.product())
+    } else {
+        request.addressee
+    };
 
     finish_command(
         &state,
         "ReadMessage",
         request.correlation_token,
-        state.commands.read_message(ReadMessageCommand {
-            correlation_token: request.correlation_token,
-            message_id,
-            addressee: request.addressee,
-        }),
+        state.commands.read_message_as(
+            ReadMessageCommand {
+                correlation_token: request.correlation_token,
+                message_id,
+                addressee,
+            },
+            verified.then(|| identity.role()),
+        ),
     )
     .await
 }
@@ -184,7 +223,9 @@ pub(super) async fn read_cursor(
     let Query(params) = params.map_err(query_error)?;
     let role = required(params.role, "role")?;
     let product = required(params.product, "product")?;
-    identity.require_self(&product, &role)?;
+    if !identity.is_service() {
+        identity.require_self(&product, &role)?;
+    }
 
     let view = state
         .queries
@@ -201,7 +242,7 @@ pub(super) async fn recent(
 ) -> Result<Response, ApiError> {
     let identity = identity(&state, &headers)?;
     let Query(params) = params.map_err(query_error)?;
-    identity.require_product(params.product.as_deref())?;
+    require_product(&state, &identity, params.product.as_deref()).await?;
     let product = identity.effective_product(params.product);
     let view = state
         .queries
@@ -222,7 +263,7 @@ pub(super) async fn search(
 ) -> Result<Response, ApiError> {
     let identity = identity(&state, &headers)?;
     let Query(params) = params.map_err(query_error)?;
-    identity.require_product(params.product.as_deref())?;
+    require_product(&state, &identity, params.product.as_deref()).await?;
     let query = SearchQuery {
         text: params.text,
         to: params.to,
@@ -250,6 +291,27 @@ pub(super) async fn last_timestamp(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::OK, Json(timestamp)).into_response())
+}
+
+async fn require_product(
+    state: &AppState,
+    identity: &ChatIdentity,
+    product: Option<&str>,
+) -> Result<(), ApiError> {
+    if identity.require_product(product).is_ok() {
+        return Ok(());
+    }
+    let (Some(access), Some(product)) = (&state.access_verdict, product) else {
+        return identity.require_product(product);
+    };
+    let verdict = access
+        .can_read(identity.product(), identity.role(), product)
+        .await;
+    if verdict.allowed {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(verdict.reason))
+    }
 }
 
 async fn finish_command(

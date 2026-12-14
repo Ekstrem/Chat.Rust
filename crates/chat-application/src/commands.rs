@@ -153,6 +153,16 @@ impl ChatCommands {
         &self,
         request: ReadMessageCommand,
     ) -> Result<ChatOperationResult, ApplicationError> {
+        self.read_message_as(request, None).await
+    }
+
+    /// Subject for protected requests is derived from the verified identity,
+    /// independently of the address of the read receipt.
+    pub async fn read_message_as(
+        &self,
+        request: ReadMessageCommand,
+        verified_subject: Option<&str>,
+    ) -> Result<ChatOperationResult, ApplicationError> {
         if let Some(existing) = self
             .repository
             .get_by_correlation_token(request.correlation_token)
@@ -179,7 +189,7 @@ impl ChatCommands {
             aggregate.version(),
             request.correlation_token,
             "ReadMessage",
-            &request.addressee,
+            verified_subject.unwrap_or(&request.addressee),
             0,
         );
         let result = aggregate.read_message(&command, &request.addressee);

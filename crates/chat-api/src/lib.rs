@@ -3,6 +3,7 @@
 mod budget_cqrs;
 mod controllers;
 mod identity;
+mod jwt;
 mod notifications;
 #[cfg(test)]
 mod tests;
@@ -10,7 +11,7 @@ mod tests;
 use std::sync::Arc;
 
 use axum::Router;
-use chat_application::{ChatCommands, ChatQueries, ChatQueryRepository};
+use chat_application::{AccessVerdictClient, ChatCommands, ChatQueries, ChatQueryRepository};
 use chat_domain::{Chat, ChatAnemicModel};
 use chat_domain_services::AggregateProvider;
 use chat_storage::{
@@ -19,7 +20,10 @@ use chat_storage::{
 use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{AnemicModelRepository, EventBus, EventBusConsumer};
 
-pub use budget_cqrs::{build_budget_cqrs_host, BudgetCqrsHost, BudgetCqrsOptions};
+pub use budget_cqrs::{
+    build_budget_cqrs_host, BudgetCqrsHost, BudgetCqrsOptions, BudgetCqrsSecurity,
+};
+pub use identity::{BudgetCqrsAuth, BudgetCqrsAuthError};
 
 #[derive(Clone)]
 pub(crate) struct AppState {
@@ -27,7 +31,8 @@ pub(crate) struct AppState {
     queries: Arc<ChatQueries>,
     single_projection_barrier: Option<Arc<InMemoryEventBus<Chat>>>,
     notifications: Option<notifications::NotificationService>,
-    allow_anonymous: bool,
+    auth: identity::AuthPolicy,
+    access_verdict: Option<Arc<dyn AccessVerdictClient>>,
 }
 
 /// Builds a self-contained Single API with one transactional in-memory store.
@@ -55,7 +60,8 @@ pub async fn build_single_app(allow_anonymous: bool) -> Router {
         queries: Arc::new(ChatQueries::new(query_repository)),
         single_projection_barrier: Some(bus),
         notifications: None,
-        allow_anonymous,
+        auth: identity::AuthPolicy::LegacyHeaders { allow_anonymous },
+        access_verdict: None,
     })
 }
 
@@ -87,6 +93,7 @@ pub async fn build_postgres_app(
         queries: Arc::new(ChatQueries::new(query_repository)),
         single_projection_barrier: Some(bus),
         notifications: None,
-        allow_anonymous,
+        auth: identity::AuthPolicy::LegacyHeaders { allow_anonymous },
+        access_verdict: None,
     }))
 }

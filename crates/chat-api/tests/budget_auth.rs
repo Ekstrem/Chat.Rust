@@ -1,0 +1,291 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, Request, StatusCode},
+    response::IntoResponse,
+    routing::get,
+    Json, Router,
+};
+use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions, BudgetCqrsSecurity};
+use chat_storage::HttpAccessVerdictClient;
+use http_body_util::BodyExt;
+use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const KEY: &str = "budget-auth-local-test-material-only-32-bytes";
+const MACHINE_TOKEN: &str = "local-fixture-service-token";
+
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
+async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
+    let url =
+        std::env::var("DTF_TEST_POSTGRES").expect("set DTF_TEST_POSTGRES for auth acceptance");
+    let command = PgPool::connect(&url).await.unwrap();
+    let read = PgPool::connect(&url).await.unwrap();
+    let peer = Arc::new(VerdictPeer::default());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let service = Router::new()
+        .route("/access/{operation}", get(verdict))
+        .with_state(peer.clone());
+    let (stop, closed) = tokio::sync::oneshot::channel();
+    let mock = tokio::spawn(async move {
+        axum::serve(listener, service)
+            .with_graceful_shutdown(async {
+                let _ = closed.await;
+            })
+            .await
+    });
+    let adapter = HttpAccessVerdictClient::new(&base, MACHINE_TOKEN).unwrap();
+    let security = BudgetCqrsSecurity::required(KEY, Arc::new(adapter)).unwrap();
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions::default(),
+        security,
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let source = format!("JwtIT{}", Uuid::new_v4().simple());
+    let other = format!("{source}Peer");
+    let user = jwt(&source, "@BE", "agent");
+    let service_token = jwt(&source, "@service", "service");
+    let role_target = format!("@DO@{other}");
+
+    let (hc, payload) = respond(&app, get_request("/hc", None)).await;
+    assert_eq!(hc, StatusCode::OK);
+    assert_eq!(payload, json!("ok"));
+    let (no_bearer, payload) = respond(
+        &app,
+        Request::get("/messages/recent")
+            .header("x-chat-product", &source)
+            .header("x-chat-role", "@BE")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(no_bearer, StatusCode::UNAUTHORIZED);
+    assert!(payload.is_null());
+    assert_eq!(
+        respond(&app, get_request("/notifications/stream", None))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let mismatch = respond(
+        &app,
+        send(&user, &source, "@LM", &role_target, Uuid::new_v4()),
+    )
+    .await;
+    assert_eq!(mismatch.0, StatusCode::FORBIDDEN);
+    let machine_write = respond(
+        &app,
+        send(
+            &service_token,
+            &source,
+            "@service",
+            &role_target,
+            Uuid::new_v4(),
+        ),
+    )
+    .await;
+    assert_eq!(machine_write.0, StatusCode::FORBIDDEN);
+    assert!(peer.calls.lock().unwrap().is_empty());
+
+    let token = Uuid::new_v4();
+    let denied = respond(&app, send(&user, &source, "@BE", &role_target, token)).await;
+    assert_eq!(denied.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        denied.1,
+        json!({"reasons": ["not granted"], "escalationRole": "@LM"})
+    );
+    assert_eq!(durable_subject(&command, token).await, None);
+
+    // Grant then revoke without issuing a new JWT. SubjectName uses verified
+    // claim spelling even though the body legitimately varies only its case.
+    peer.allowed.store(true, Ordering::SeqCst);
+    let (status, sent) = respond(&app, send(&user, &source, "@be", &role_target, token)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sent["success"], true);
+    assert_eq!(
+        durable_subject(&command, token).await.as_deref(),
+        Some("@BE")
+    );
+    let target_read = format!("/messages/recent?limit=5&product={other}");
+    assert_eq!(
+        respond(&app, get_request(&target_read, Some(&user)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    peer.allowed.store(false, Ordering::SeqCst);
+    assert_eq!(
+        respond(&app, get_request(&target_read, Some(&user)))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let calls = peer.calls.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        [
+            (
+                "can-write".to_owned(),
+                source.clone(),
+                "@BE".to_owned(),
+                role_target.clone()
+            ),
+            (
+                "can-write".to_owned(),
+                source.clone(),
+                "@BE".to_owned(),
+                role_target.clone()
+            ),
+            (
+                "can-read".to_owned(),
+                source.clone(),
+                "@BE".to_owned(),
+                other.clone()
+            ),
+            (
+                "can-read".to_owned(),
+                source.clone(),
+                "@BE".to_owned(),
+                other.clone()
+            ),
+        ]
+    );
+    assert_eq!(
+        respond(&app, get_request(&target_read, Some(&service_token)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let cursor = format!("/messages/read-cursor?role=%40DO&product={other}");
+    assert_eq!(
+        respond(&app, get_request(&cursor, Some(&service_token)))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let inbox = format!("/messages/inbox?role=%40DO&product={other}");
+    assert_eq!(
+        respond(&app, get_request(&inbox, Some(&service_token)))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let notifications = app
+        .clone()
+        .oneshot(get_request(
+            &format!("/notifications/stream?product={other}"),
+            Some(&user),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(notifications.status(), StatusCode::FORBIDDEN);
+
+    stop.send(()).unwrap();
+    mock.await.unwrap().unwrap();
+    let unreachable_token = Uuid::new_v4();
+    let unavailable = respond(
+        &app,
+        send(&user, &source, "@BE", &role_target, unreachable_token),
+    )
+    .await;
+    assert_eq!(unavailable.0, StatusCode::FORBIDDEN);
+    assert_eq!(durable_subject(&command, unreachable_token).await, None);
+}
+
+#[derive(Default)]
+struct VerdictPeer {
+    allowed: AtomicBool,
+    calls: Mutex<Vec<(String, String, String, String)>>,
+}
+
+async fn verdict(
+    State(peer): State<Arc<VerdictPeer>>,
+    Path(operation): Path<String>,
+    Query(arguments): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        != Some("Bearer local-fixture-service-token")
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    peer.calls.lock().unwrap().push((
+        operation,
+        arguments["product"].clone(),
+        arguments["role"].clone(),
+        arguments["target"].clone(),
+    ));
+    let allowed = peer.allowed.load(Ordering::SeqCst);
+    Json(json!({"allowed": allowed, "reason": if allowed {""} else {"not granted"}, "escalationRole": "@LM"})).into_response()
+}
+
+async fn durable_subject(pool: &PgPool, token: Uuid) -> Option<String> {
+    sqlx::query_scalar(
+        r#"SELECT "SubjectName" FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1"#,
+    )
+    .bind(token)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}
+
+fn jwt(product: &str, role: &str, kind: &str) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    encode(&Header::new(Algorithm::HS256), &json!({"iss": "chat", "aud": "chat", "exp": (now + 1800), "product": product, "role": role, "kind": kind}), &EncodingKey::from_secret(KEY.as_bytes())).unwrap()
+}
+
+fn get_request(uri: &str, token: Option<&str>) -> Request<Body> {
+    let mut request = Request::get(uri);
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(Body::empty()).unwrap()
+}
+
+fn send(jwt: &str, product: &str, role: &str, to: &str, token: Uuid) -> Request<Body> {
+    Request::post("/messages/send")
+        .header(header::AUTHORIZATION, format!("Bearer {jwt}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({"correlationToken": token, "product": product, "role": role, "to": to, "text": "verified transport fixture"}).to_string()))
+        .unwrap()
+}
+
+async fn respond(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    tokio::time::timeout(Duration::from_secs(12), async {
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, body)
+    })
+    .await
+    .expect("HTTP acceptance request timed out")
+}

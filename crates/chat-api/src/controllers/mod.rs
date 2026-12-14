@@ -43,6 +43,8 @@ pub(crate) struct ApiError {
     status: StatusCode,
     reasons: Vec<String>,
     correlation_id: Option<Uuid>,
+    /// A write-verdict denial exposes the optional escalation role, even if null.
+    escalation_role: Option<Option<String>>,
 }
 
 impl ApiError {
@@ -56,6 +58,20 @@ impl ApiError {
 
     pub(crate) fn forbidden(reason: impl Into<String>) -> Self {
         Self::new(StatusCode::FORBIDDEN, reason)
+    }
+
+    pub(crate) fn bearer_unauthorized() -> Self {
+        Self {
+            reasons: Vec::new(),
+            ..Self::new(StatusCode::UNAUTHORIZED, "")
+        }
+    }
+
+    pub(crate) fn write_denied(verdict: chat_application::AccessVerdict) -> Self {
+        Self {
+            escalation_role: Some(verdict.escalation_role),
+            ..Self::forbidden(verdict.reason)
+        }
     }
 
     pub(crate) fn internal(error: impl std::fmt::Display) -> Self {
@@ -78,6 +94,7 @@ impl ApiError {
             status,
             reasons: vec![reason.into()],
             correlation_id: None,
+            escalation_role: None,
         }
     }
 }
@@ -85,14 +102,20 @@ impl ApiError {
 #[derive(Serialize)]
 struct ErrorResponse {
     reasons: Vec<String>,
+    #[serde(rename = "escalationRole", skip_serializing_if = "Option::is_none")]
+    escalation_role: Option<Option<String>>,
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        if self.reasons.is_empty() {
+            return self.status.into_response();
+        }
         let mut response = (
             self.status,
             Json(ErrorResponse {
                 reasons: self.reasons,
+                escalation_role: self.escalation_role,
             }),
         )
             .into_response();

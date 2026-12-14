@@ -5,7 +5,7 @@ use axum::{
     http::{header, Request, StatusCode},
     Router,
 };
-use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions};
+use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions, BudgetCqrsSecurity};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -30,6 +30,7 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
             notification_heartbeat: Duration::ZERO,
             ..BudgetCqrsOptions::default()
         },
+        BudgetCqrsSecurity::bypass(),
     )
     .await
     .unwrap();

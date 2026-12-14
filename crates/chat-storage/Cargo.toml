@@ -16,11 +16,14 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 dtf-seedworks.workspace = true
 dtf-readrepo-postgres.workspace = true
 dtf-commandrepo-postgres.workspace = true
+dtf-crosscutting.workspace = true
+reqwest = { version = "0.12", default-features = false }
 serde.workspace = true
+serde_json.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 tokio.workspace = true
 tracing = "0.1"
 uuid.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+axum = "0.8"

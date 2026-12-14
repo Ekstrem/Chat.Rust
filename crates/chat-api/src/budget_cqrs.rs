@@ -2,7 +2,7 @@ use std::{future::Future, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use axum::Router;
-use chat_application::{ChatCommands, ChatQueries, ChatQueryRepository};
+use chat_application::{AccessVerdictClient, ChatCommands, ChatQueries, ChatQueryRepository};
 use chat_domain::{Chat, ChatAnemicModel};
 use chat_domain_services::AggregateProvider;
 use chat_storage::{IntegrationEventLog, PostgresChatStore};
@@ -14,7 +14,42 @@ use dtf_seedworks::{
 use sqlx::PgPool;
 use tokio::net::TcpListener;
 
-use crate::{controllers, notifications::NotificationService, AppState};
+use crate::{
+    controllers,
+    identity::{AuthPolicy, BudgetCqrsAuth, BudgetCqrsAuthError},
+    notifications::NotificationService,
+    AppState,
+};
+
+/// The authenticated profile always has an AccessControl verdict port. The
+/// separate bypass constructor is only for isolated development/benchmarks.
+pub struct BudgetCqrsSecurity {
+    auth: BudgetCqrsAuth,
+    access: Option<Arc<dyn AccessVerdictClient>>,
+}
+
+impl BudgetCqrsSecurity {
+    pub fn bypass() -> Self {
+        Self {
+            auth: BudgetCqrsAuth::bypass(),
+            access: None,
+        }
+    }
+
+    pub fn required(
+        signing_key: &str,
+        access: Arc<dyn AccessVerdictClient>,
+    ) -> Result<Self, BudgetCqrsAuthError> {
+        Ok(Self {
+            auth: BudgetCqrsAuth::required(signing_key)?,
+            access: Some(access),
+        })
+    }
+
+    pub fn is_bypass(&self) -> bool {
+        self.auth.is_bypass()
+    }
+}
 
 /// The all-in-one Messages host for PostgreSQL Budget CQRS. HTTP commands wait
 /// for the ordered durable subscribers, not the async Read Store projector.
@@ -46,6 +81,7 @@ pub async fn build_budget_cqrs_host(
     command_pool: PgPool,
     read_pool: PgPool,
     options: BudgetCqrsOptions,
+    security: BudgetCqrsSecurity,
 ) -> Result<BudgetCqrsHost, RepositoryError> {
     let log = IntegrationEventLog::new(read_pool.clone());
     let notifications = NotificationService::new(log.clone())
@@ -76,9 +112,8 @@ pub async fn build_budget_cqrs_host(
         queries: Arc::new(ChatQueries::new(queries)),
         single_projection_barrier: None,
         notifications: Some(notifications.clone()),
-        // Interim benchmark scope: mirrors .NET AuthMode=bypass. Do not
-        // advertise required-mode parity until verified JWT/AccessControl exists.
-        allow_anonymous: true,
+        auth: AuthPolicy::Budget(security.auth),
+        access_verdict: security.access,
     });
     Ok(BudgetCqrsHost {
         router,

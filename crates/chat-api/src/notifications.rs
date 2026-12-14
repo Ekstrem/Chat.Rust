@@ -159,14 +159,15 @@ async fn open_stream(
     headers: HeaderMap,
     query: Result<Query<SubscriptionQuery>, QueryRejection>,
 ) -> Result<Response, StreamError> {
+    let identity = identity(&state, &headers).map_err(StreamError::Identity)?;
     let Query(query) =
         query.map_err(|_| StreamError::BadRequest("product: невалидный параметр"))?;
     let product = query
         .product
         .filter(|value| !value.trim().is_empty())
         .ok_or(StreamError::BadRequest("product: обязателен"))?;
-    identity(&state, &headers)
-        .and_then(|identity| identity.require_product(Some(&product)))
+    identity
+        .require_product(Some(&product))
         .map_err(StreamError::Identity)?;
     let service = state.notifications.as_ref().ok_or(StreamError::Disabled)?;
     service.open(product, last_event_id(&headers)?).await
