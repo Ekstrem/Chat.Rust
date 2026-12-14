@@ -175,15 +175,22 @@ def messages_metrics(base):
 JOURNAL = '"ReadModel"."integration_events"'
 
 
+EVENT_STORE = '"Commands"."DomainEvents"'
+
+
 @contextmanager
-def failing_journal(read_db):
+def reject_inserts(execute, table):
     """Fault applied only to a newly created fixture database for this run."""
     constraint = '"mrd_fixture_reject_append"'
-    read_db(f"ALTER TABLE {JOURNAL} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
+    execute(f"ALTER TABLE {table} ADD CONSTRAINT {constraint} CHECK (false) NOT VALID")
     try:
         yield
     finally:
-        read_db(f"ALTER TABLE {JOURNAL} DROP CONSTRAINT {constraint}")
+        execute(f"ALTER TABLE {table} DROP CONSTRAINT {constraint}")
+
+
+def failing_journal(read_db):
+    return reject_inserts(read_db, JOURNAL)
 
 
 def journal_ids(read_db, token_id):
@@ -192,7 +199,7 @@ def journal_ids(read_db, token_id):
 
 
 def committed_ids(command_db, token_id):
-    return command_db(f'''SELECT "Id" FROM "Commands"."DomainEvents"
+    return command_db(f'''SELECT "Id" FROM {EVENT_STORE}
                           WHERE "CorrelationToken" = '{uuid.UUID(token_id)}' ''').splitlines()
 
 
@@ -211,6 +218,27 @@ def reject_journal_append(connections, base, jwt, payload):
     with failing_journal(connections[1]):
         send_with_journal_failure(connections, base, jwt, payload)
     return 200, dict(success=True, retryStatus=200, committedDomainEvents=1, journalRows=0)
+
+
+def event_store_failure(connections, base, jwt, payload):
+    command_db, read_db = connections
+    token_id = payload["correlationToken"]
+    send = "/messages/send"
+    with reject_inserts(command_db, EVENT_STORE):
+        try:
+            reply = request(base, send, jwt, payload)
+        except urllib.error.HTTPError as error:
+            reply = error
+        with reply:
+            status, correlation = reply.status, reply.headers.get("X-Correlation-Id")
+        assert status == 500, status
+        assert not committed_ids(command_db, token_id) and not journal_ids(read_db, token_id)
+    code, recovered = result(base, send, jwt, payload)
+    assert code == 200 and recovered["success"]
+    assert committed_ids(command_db, token_id) == [recovered["messageId"]]
+    assert len(journal_ids(read_db, token_id)) == 1
+    return status, dict(correlationHeaderPresent=correlation is not None, correlationHeaderMatches=correlation == token_id,
+                        domainEventsBeforeRetry=0, journalRowsBeforeRetry=0, retryStatus=code)
 
 
 def concurrent_retry(connections, base, jwt, payload, stream):
@@ -277,9 +305,11 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     compare_case("invalid_json_fields", "/messages/send", author, {"role": role})
     compare_case("scan_secrets", "/messages/scan-secrets", author)
 
+    # The original AccessControl updates one asynchronously projected record.
+    # Wait for each fixture command before issuing another for that subject.
     grant(access, owner, "write", "grant", source, role, target)
-    grant(access, owner, "read", "grant", source, role, peer)
     until(lambda: verdict(access, machine, "write", source, role, target), "write grant projected by .NET AccessControl")
+    grant(access, owner, "read", "grant", source, role, peer)
     until(lambda: verdict(access, machine, "read", source, role, peer), "read grant projected by .NET AccessControl")
     compare_case("allow_cross_product_read", recent, author)
 
@@ -368,6 +398,12 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
             concurrent_retry(connections, base, author, repeated, stream)
             for connections, base in zip(fault_connections, endpoints, strict=True)
         ))
+        failed_commit = command(text="Fixture: Event Store insert rejected")
+        record("event_store_failure_correlation", *(
+            event_store_failure(connections, base, author, failed_commit)
+            for connections, base in zip(fault_connections, endpoints, strict=True)
+        ))
+        assert cases["event_store_failure_correlation"]["rust"][1]["correlationHeaderMatches"], cases["event_store_failure_correlation"]
         fixture = command(text="Fixture: journal append rejected")
         record("success_after_domain_commit_despite_journal_failure", *(
             reject_journal_append(psql, base, author, fixture)
@@ -375,8 +411,8 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
         ))
 
     grant(access, owner, "write", "revoke", source, role, target)
-    grant(access, owner, "read", "revoke", source, role, peer)
     until(lambda: not verdict(access, machine, "write", source, role, target), "write revoke projected")
+    grant(access, owner, "read", "revoke", source, role, peer)
     until(lambda: not verdict(access, machine, "read", source, role, peer), "read revoke projected")
     compare_case("deny_after_write_revoke", "/messages/send", author, sent)
     compare_case("deny_after_read_revoke", recent, author)
@@ -519,12 +555,22 @@ def main():
         (out / "topology.json").write_text(json.dumps(topology, indent=2) + "\n", encoding="utf-8")
     for name, result_pair in cases.items():
         print(f"{'MATCH' if result_pair['equal'] else 'DIFF'}: {name} (.NET {result_pair['dotnet'][0]}, Rust {result_pair['rust'][0]})")
-    # The accepted Query API explicitly excludes scan-secrets. Keep the
-    # baseline-only route visible in the report without requiring it in Rust.
-    return int(any(not pair["equal"] and not (
-        not args.strict and name == "scan_secrets"
-        and pair["dotnet"][0] == 200 and pair["rust"][0] == 404
-    ) for name, pair in cases.items()))
+    return int(any(not pair["equal"] and (args.strict or not accepted_canvas_difference(name, pair))
+                   for name, pair in cases.items()))
+
+
+def accepted_canvas_difference(name, pair):
+    if name == "scan_secrets":
+        # The accepted Query API excludes this diagnostic endpoint.
+        return pair["dotnet"][0] == 200 and pair["rust"][0] == 404
+    if name == "event_store_failure_correlation":
+        # Command API trace_rule [7] requires X-Correlation-Id for a 5xx.
+        # The original split Messages host does not currently return it.
+        dotnet, rust = pair["dotnet"], pair["rust"]
+        return (dotnet[0] == rust[0] == 500 and not dotnet[1]["correlationHeaderPresent"]
+                and rust[1]["correlationHeaderMatches"]
+                and dict(dotnet[1], correlationHeaderPresent=True, correlationHeaderMatches=True) == rust[1])
+    return False
 
 
 if __name__ == "__main__":

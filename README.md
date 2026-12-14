@@ -77,12 +77,14 @@ python tools/compare_messages.py --chat ../Chat --rust target/release/chat-api \
 
 On Windows pass `target/release/chat-api.exe` and, if needed, `--createdb` with the
 path to PostgreSQL's `createdb.exe`. The script saves per-case responses in
-`wire.json`; `--strict` also fails on the original-only `scan-secrets` route,
-which the accepted Query API excludes. Pass `--psql /path/to/psql` to verify
-that eight concurrent sends with one correlation token produce one message
-and one journal entry, and that retries still acknowledge the committed
-message after a journal append failure. Fault injection adds and removes a
-constraint only in the newly created fixture databases, never in a stand.
+`wire.json`. By default the comparison reports, but does not fail on, two
+known differences from the accepted canvases: the original-only `scan-secrets`
+route and the missing `X-Correlation-Id` on an original Event Store failure.
+Rust retains the correlation header required by Command API rule [7]. `--strict`
+fails on any difference. Pass `--psql /path/to/psql` to verify parallel retries,
+recovery after a journal append failure, and safe retry after a rejected Event
+Store commit. Fault injection adds and removes a constraint only in the newly
+created fixture databases, never in a stand.
 The same option verifies table placement in `topology.json`. Without
 `--split-stores`, Command and Read use separate schemas within each service's
 fixture database (the benchmark layout). Add `--split-stores` to verify both

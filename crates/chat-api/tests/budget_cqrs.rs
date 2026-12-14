@@ -331,6 +331,64 @@ async fn budget_cqrs_concurrent_retries_commit_one_event_and_one_pointer() {
     assert_eq!(pointer["correlationId"], token.to_string());
 }
 
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES and serial execution"]
+async fn budget_cqrs_event_store_failure_preserves_correlation_without_acknowledging() {
+    let (command, read, _) = budget_test_pools().await;
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions::default(),
+        BudgetCqrsSecurity::bypass(),
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let product = format!("EventStoreFailureIT{}", Uuid::new_v4().simple());
+    let token = Uuid::new_v4();
+    let write = || {
+        message(
+            &product,
+            token,
+            "command commit rejected by PostgreSQL",
+            "@DO",
+        )
+    };
+
+    sqlx::query(r#"ALTER TABLE "Commands"."DomainEvents" ADD CONSTRAINT "mrd_fixture_reject_append" CHECK (false) NOT VALID"#)
+        .execute(&command).await.unwrap();
+    let response = timeout(SEND_TIMEOUT, app.clone().oneshot(write()))
+        .await
+        .unwrap()
+        .unwrap();
+    let before_domain = committed_ids(&command, token).await;
+    let before_journal = journal_count(&read, &product).await;
+    sqlx::query(
+        r#"ALTER TABLE "Commands"."DomainEvents" DROP CONSTRAINT "mrd_fixture_reject_append""#,
+    )
+    .execute(&command)
+    .await
+    .unwrap();
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(response.headers()["x-correlation-id"], token.to_string());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({"reasons": ["внутренняя ошибка сервиса"]})
+    );
+    assert!(before_domain.is_empty());
+    assert_eq!(before_journal, 0);
+
+    let (status, retry) = call(&app, write()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry["success"], true);
+    let ids = committed_ids(&command, token).await;
+    assert_eq!(ids.len(), 1);
+    assert_eq!(retry["messageId"], ids[0].to_string());
+    assert_eq!(journal_count(&read, &product).await, 1);
+}
+
 async fn committed_ids(command: &PgPool, token: Uuid) -> Vec<Uuid> {
     sqlx::query_scalar(
         r#"SELECT "Id" FROM "Commands"."DomainEvents" WHERE "CorrelationToken" = $1"#,
