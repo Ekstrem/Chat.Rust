@@ -175,6 +175,35 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
             .0,
         StatusCode::OK
     );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let (code, summary) = respond(&app, get_request("/messages/recent", Some(&user))).await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(summary["product"], source);
+            if summary["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["messageId"] == sent["messageId"])
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("successful send must eventually project");
+    let blank = "/messages/recent?product=%20%09";
+    for (bearer, expected_product) in [(&user, json!(source)), (&service_token, Value::Null)] {
+        let (code, summary) = respond(&app, get_request(blank, Some(bearer))).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(summary["product"], expected_product);
+        assert!(summary["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["messageId"] == sent["messageId"]));
+    }
     let cursor = format!("/messages/read-cursor?role=%40DO&product={other}");
     assert_eq!(
         respond(&app, get_request(&cursor, Some(&service_token)))

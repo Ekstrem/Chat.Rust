@@ -250,8 +250,15 @@ pub(super) async fn recent(
 ) -> Result<Response, ApiError> {
     let identity = identity(&state, &headers)?;
     let Query(params) = params.map_err(query_error)?;
-    require_product(&state, &identity, params.product.as_deref()).await?;
-    let product = identity.effective_product(params.product);
+    // ASP.NET query binding converts whitespace-only strings to null. Apply
+    // this before authorization/defaulting so that service/LM reads stay
+    // unscoped, while an agent still defaults to its verified product.
+    let product = match &state.auth {
+        AuthPolicy::Budget(_) => params.product.filter(|value| !value.trim().is_empty()),
+        AuthPolicy::LegacyHeaders { .. } => params.product,
+    };
+    require_product(&state, &identity, product.as_deref()).await?;
+    let product = identity.effective_product(product);
     let view = state
         .queries
         .recent(

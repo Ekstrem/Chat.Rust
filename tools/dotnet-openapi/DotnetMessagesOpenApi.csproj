@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <WarningsAsErrors>$(WarningsAsErrors);NU1603</WarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.11" />
+    <ProjectReference Include="$(ChatRoot)/src/Messages.Api/Messages.Api.csproj" Condition="'$(ChatRoot)' != ''" />
+  </ItemGroup>
+
+  <Target Name="ValidateSourceCheckout" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(ChatRoot)' == '' Or !Exists('$(ChatRoot)/src/Messages.Api/Messages.Api.csproj')"
+           Text="Set -p:ChatRoot to the absolute path of the original Chat checkout." />
+    <Error Condition="'$(ArtifactsPath)' == ''" Text="Pass --artifacts-path outside the original checkout to keep its build outputs read-only." />
+  </Target>
+</Project>

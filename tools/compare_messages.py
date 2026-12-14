@@ -157,9 +157,11 @@ def compare(access, dotnet, rust, machine):
     endpoints = [dotnet, rust]
     cases = {}
 
+    def record(name, original, candidate):
+        cases[name] = dict(dotnet=original, rust=candidate, equal=original == candidate)
+
     def compare_case(name, path, jwt=None, payload=None, headers=None):
-        responses = [result(base, path, jwt, payload, headers) for base in endpoints]
-        cases[name] = dict(dotnet=responses[0], rust=responses[1], equal=responses[0] == responses[1])
+        record(name, *(result(base, path, jwt, payload, headers) for base in endpoints))
 
     def command(to=target, **overrides):
         return dict(correlationToken=str(uuid.uuid4()), product=source, role=role,
@@ -188,8 +190,11 @@ def compare(access, dotnet, rust, machine):
     until(lambda: verdict(access, machine, "read", source, role, peer), "read grant projected by .NET AccessControl")
     compare_case("allow_cross_product_read", recent, author)
 
-    sent = command()
+    sent = command(extendedFields={"fixture": "lifecycle"})
     published = []
+    lifecycle_views = []
+    attach = dict(correlationToken=str(uuid.uuid4()), attachmentId=str(uuid.uuid4()), role=role)
+    read = dict(correlationToken=str(uuid.uuid4()), addressee=target)
     for base in endpoints:
         with request(base, stream, author) as notifications:
             assert notifications.headers.get("Content-Type") == "text/event-stream; charset=utf-8"
@@ -199,10 +204,39 @@ def compare(access, dotnet, rust, machine):
             assert pointer["messageId"] == response["messageId"]
             assert pointer["correlationId"] == sent["correlationToken"]
             assert result(base, "/messages/send", author, sent) == (status, response)
+        message_id = response["messageId"]
         query = urllib.parse.urlencode({"role": "@DO", "product": peer})
-        inbox = until(lambda: result(base, f"/messages/inbox?{query}", reader)[1]["messages"], "inbox projection")
-        assert inbox[0]["messageId"] == response["messageId"]
-        assert inbox[0]["text"] == sent["text"] and inbox[0]["product"] == source
+        cursor_path = f"/messages/read-cursor?{query}"
+        assert result(base, cursor_path, reader) == (200, dict(role="@DO", product=peer, lastReadAt=None))
+        def populated_inbox():
+            status, body = result(base, f"/messages/inbox?{query}", reader)
+            assert status == 200, (status, body)
+            return body if body["messages"] else None
+        inbox = until(populated_inbox, "inbox projection")
+        assert inbox["messages"][0]["messageId"] == message_id
+        assert inbox["messages"][0]["text"] == sent["text"] and inbox["messages"][0]["product"] == source
+        assert result(base, cursor_path, reader)[1]["lastReadAt"] == inbox["readUpTo"]
+        empty = result(base, f"/messages/inbox?{query}", reader)
+        assert empty[0] == 200 and empty[1]["messages"] == [] and empty[1]["readUpTo"] == inbox["readUpTo"]
+        assert empty[1]["storeVersion"] == inbox["storeVersion"]
+        for action, jwt, payload in (("attachments", author, attach), ("read", reader, read)):
+            action_path = f"/messages/{message_id}/{action}"
+            changed = result(base, action_path, jwt, payload)
+            assert changed[0] == 200 and changed[1]["success"] and changed[1]["messageId"] == message_id, (action, changed)
+            retried = result(base, action_path, jwt, payload)
+            assert retried[0] == 200 and retried[1]["success"] and retried[1]["messageId"] == message_id, (action, retried)
+        search_path = "/messages/search?" + urllib.parse.urlencode(dict(product=source, **{"from": role, "to": target}, text=sent["text"]))
+        def projected_changes():
+            status, rows = result(base, search_path, author)
+            assert status == 200, (status, rows)
+            return rows[0] if rows and rows[0]["attachments"] and rows[0]["readReceipts"] else None
+        view = until(projected_changes, "attachment and receipt projection")
+        assert view["id"] == message_id and view["attachments"] == [attach["attachmentId"]]
+        assert view["extendedFields"] == sent["extendedFields"] and view["replyTo"] is None
+        assert view["readReceipts"] == [dict(role="@DO", product=peer, moment=view["readReceipts"][0]["moment"])]
+        assert view["readReceipts"][0]["moment"] >= view["timestamp"]
+        # Only nondeterministic identity/time fields are normalized for comparison.
+        view = dict(view, id="<id>", timestamp="<timestamp>", readReceipts=[dict(role="@DO", product=peer, moment="<moment>")])
         next_sent = command(text="Replay fixture")
         code, next_response = result(base, "/messages/send", author, next_sent)
         assert code == 200 and next_response["success"], (code, next_response)
@@ -211,6 +245,19 @@ def compare(access, dotnet, rust, machine):
             assert replayed["messageId"] == next_response["messageId"]
             assert replayed["correlationId"] == next_sent["correlationToken"]
         published.append((set(response), set(pointer), {k: pointer[k] for k in ("eventType", "product", "from", "to")}))
+        def newest():
+            status, body = result(base, "/messages/recent?limit=1", author)
+            assert status == 200 and body["product"] == source, (status, body)
+            return body["messages"][0] if body["messages"] and body["messages"][0]["messageId"] == next_response["messageId"] else None
+        last = until(newest, "latest Recent row")
+        assert last["text"] == next_sent["text"]
+        assert result(base, "/messages/last-timestamp", author) == (200, last["timestamp"])
+        status, all_products = result(base, "/messages/recent?product=%20&limit=1", machine)
+        fields = {key: value for key, value in all_products.items() if key != "messages"}
+        fields["messages"] = [row["text"] for row in all_products["messages"]]
+        lifecycle_views.append((view, (status, fields)))
+    record("search_with_attachment_and_receipt", (200, lifecycle_views[0][0]), (200, lifecycle_views[1][0]))
+    record("recent_blank_service_product", lifecycle_views[0][1], lifecycle_views[1][1])
     assert published[0] == published[1], published
     assert published[0][2] == dict(eventType="chat.message-addressed.v1", product=source, **{"from": role, "to": target})
     print("MATCH authenticated send/retry, SSE live/replay and cross-product inbox with original AccessControl")
