@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chat_domain::Chat;
-use chat_internal_contracts::{deterministic_id, LastReadReadModel};
-use dtf_commandrepo_postgres::{DomainEventEntry, EventProjector};
+use chat_internal_contracts::{deterministic_id, LastReadReadModel, MessageReadModel};
+use dtf_commandrepo_postgres::{DomainEventEntry, EventProjector, PostgresEventStore};
 use dtf_readrepo_postgres::map_sqlx_error;
 use dtf_seedworks::{
     AsyncDomainEventHandler, DomainEventData, EventHandlerError, EventHandlerRole,
     JsonEnvelopeValueObjectSerializer, RepositoryError,
 };
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::{
     build_inbox_rows, build_message,
@@ -39,34 +39,103 @@ impl PostgresMessageProjectionWriter {
         &self.serializer
     }
 
-    /// Projects one event atomically. Any error before the final commit rolls
-    /// back the message, inbox rows, and cursors together.
+    /// Projects one already ordered event (Rebuild), with live writes paused.
     pub async fn project(&self, event: &DomainEventData<Chat>) -> Result<(), RepositoryError> {
+        self.project_with_history(event, None).await
+    }
+
+    async fn project_with_history(
+        &self,
+        event: &DomainEventData<Chat>,
+        history: Option<&PostgresEventStore<Chat>>,
+    ) -> Result<(), RepositoryError> {
         let mut transaction = self
             .pool
-            .begin()
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
             .await
             .map_err(|error| map_sqlx_error("begin message projection transaction", error))?;
-        let existing = load_message_by_id(&mut *transaction, event.id).await?;
-        if existing
-            .as_ref()
-            .is_some_and(|message| message.version >= event.command.version)
-        {
-            transaction.commit().await.map_err(|error| {
-                map_sqlx_error("commit skipped message projection transaction", error)
-            })?;
-            return Ok(());
+        if history.is_some() {
+            // Live handlers run independently. Serialize only the read-model
+            // updates for this message; the version read below sees the prior commit.
+            const PROJECTION_LOCK_NAMESPACE: i32 = i32::from_be_bytes(*b"MSGS");
+            sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::uuid::text))")
+                .bind(PROJECTION_LOCK_NAMESPACE)
+                .bind(event.id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(|error| map_sqlx_error("lock message projection", error))?;
+        }
+        let mut existing = load_message_by_id(&mut *transaction, event.id).await?;
+        let projected_version = existing.as_ref().map_or(0, |row| row.version);
+        if projected_version < event.command.version {
+            if let Some(history) = history.filter(|_| projected_version != event.version) {
+                if projected_version > event.version {
+                    return Err(RepositoryError::Concurrency {
+                        aggregate_id: event.id,
+                        expected: event.version,
+                        actual: projected_version,
+                    });
+                }
+                // The live event carries the acted-on version. Only its committed
+                // predecessors are loaded; stored entries only preserve resulting versions.
+                let prefix = history
+                    .load_entries_through_version(event.id, event.version)
+                    .await?;
+                let has_base = if existing.is_some() {
+                    prefix
+                        .iter()
+                        .any(|entry| entry.version == projected_version)
+                } else {
+                    prefix
+                        .first()
+                        .is_some_and(|entry| entry.command_name == "SendMessage")
+                };
+                if !has_base
+                    || prefix
+                        .last()
+                        .is_none_or(|entry| entry.version != event.version)
+                {
+                    return Err(RepositoryError::Failure(format!(
+                        "incomplete durable projection history through version {} for message {}",
+                        event.version, event.id
+                    )));
+                }
+                for entry in prefix
+                    .into_iter()
+                    .filter(|entry| entry.version > projected_version)
+                {
+                    let previous = entry.to_event::<Chat>(&self.serializer).map_err(|error| {
+                        RepositoryError::Failure(format!("decode projection predecessor: {error}"))
+                    })?;
+                    existing = Some(
+                        Self::apply_projected_event(&mut transaction, &previous, existing.as_ref())
+                            .await?,
+                    );
+                }
+            }
+            Self::apply_projected_event(&mut transaction, event, existing.as_ref()).await?;
         }
 
-        let message = build_message(event, existing.as_ref());
-        upsert_message(&mut *transaction, &message).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| map_sqlx_error("commit message projection transaction", error))
+    }
+
+    async fn apply_projected_event(
+        connection: &mut PgConnection,
+        event: &DomainEventData<Chat>,
+        existing: Option<&MessageReadModel>,
+    ) -> Result<MessageReadModel, RepositoryError> {
+        let message = build_message(event, existing);
+        upsert_message(&mut *connection, &message).await?;
 
         match event.command.command_name.as_str() {
             "SendMessage" => {
                 for mut row in build_inbox_rows(&message) {
                     let product = row.product.as_deref().unwrap_or_default();
                     let existing = load_inbox_row_by_target(
-                        &mut *transaction,
+                        &mut *connection,
                         product,
                         &row.role,
                         row.message_id,
@@ -76,13 +145,13 @@ impl PostgresMessageProjectionWriter {
                         row.id = existing.id;
                         row.read_at = existing.read_at;
                     }
-                    upsert_inbox_row(&mut *transaction, &row).await?;
+                    upsert_inbox_row(&mut *connection, &row).await?;
                 }
             }
             "ReadMessage" => {
                 for receipt in &message.read_receipts {
                     let existing = load_inbox_row_by_target(
-                        &mut *transaction,
+                        &mut *connection,
                         &receipt.product,
                         &receipt.role,
                         message.id,
@@ -90,19 +159,16 @@ impl PostgresMessageProjectionWriter {
                     .await?;
                     if let Some(mut row) = existing {
                         row.read_at = Some(receipt.moment);
-                        upsert_inbox_row(&mut *transaction, &row).await?;
+                        upsert_inbox_row(&mut *connection, &row).await?;
                     }
 
-                    let existing = load_last_read_by_target(
-                        &mut *transaction,
-                        &receipt.role,
-                        &receipt.product,
-                    )
-                    .await?;
+                    let existing =
+                        load_last_read_by_target(&mut *connection, &receipt.role, &receipt.product)
+                            .await?;
                     match existing {
                         Some(mut cursor) => {
                             if advance_cursor(&mut cursor, receipt.moment) {
-                                upsert_last_read(&mut *transaction, &cursor).await?;
+                                upsert_last_read(&mut *connection, &cursor).await?;
                             }
                         }
                         None => {
@@ -116,18 +182,14 @@ impl PostgresMessageProjectionWriter {
                                 role: receipt.role.clone(),
                                 last_read_at: Some(receipt.moment),
                             };
-                            upsert_last_read(&mut *transaction, &cursor).await?;
+                            upsert_last_read(&mut *connection, &cursor).await?;
                         }
                     }
                 }
             }
             _ => {}
         }
-
-        transaction
-            .commit()
-            .await
-            .map_err(|error| map_sqlx_error("commit message projection transaction", error))
+        Ok(message)
     }
 
     /// Clears only event-derived read models before a rebuild. Cursors are
@@ -167,11 +229,12 @@ impl EventProjector for PostgresMessageProjectionWriter {
 #[derive(Clone)]
 pub struct PostgresMessageEventHandler {
     writer: PostgresMessageProjectionWriter,
+    history: PostgresEventStore<Chat>,
 }
 
 impl PostgresMessageEventHandler {
-    pub fn new(writer: PostgresMessageProjectionWriter) -> Self {
-        Self { writer }
+    pub fn new(writer: PostgresMessageProjectionWriter, history: PostgresEventStore<Chat>) -> Self {
+        Self { writer, history }
     }
 
     pub fn writer(&self) -> &PostgresMessageProjectionWriter {
@@ -187,7 +250,7 @@ impl AsyncDomainEventHandler<Chat> for PostgresMessageEventHandler {
 
     async fn handle(&self, event: Arc<DomainEventData<Chat>>) -> Result<(), EventHandlerError> {
         self.writer
-            .project(&event)
+            .project_with_history(&event, Some(&self.history))
             .await
             .map_err(|error| EventHandlerError::Failure(error.to_string()))
     }

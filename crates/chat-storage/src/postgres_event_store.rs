@@ -131,7 +131,7 @@ impl PostgresChatStore {
     }
 
     pub fn projection_handler(&self) -> crate::PostgresMessageEventHandler {
-        crate::PostgresMessageEventHandler::new(self.projection_writer())
+        crate::PostgresMessageEventHandler::new(self.projection_writer(), self.event_store.clone())
     }
 
     pub fn rebuild_service(&self) -> PostgresRebuildService<Chat> {

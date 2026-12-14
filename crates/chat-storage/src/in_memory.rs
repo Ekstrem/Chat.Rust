@@ -138,14 +138,64 @@ impl InMemoryChatStore {
 
     fn project(&self, event: &DomainEventData<Chat>) -> Result<(), RepositoryError> {
         let mut state = self.state.write().expect("store lock");
-        let existing = state.messages.get(&event.id).cloned();
-        if existing
-            .as_ref()
-            .is_some_and(|message| message.version >= event.command.version)
-        {
+        let projected_version = state.messages.get(&event.id).map_or(0, |row| row.version);
+        if projected_version >= event.command.version {
             return Ok(());
         }
-        let message = build_message(event, existing.as_ref());
+        if projected_version > event.version {
+            return Err(RepositoryError::Concurrency {
+                aggregate_id: event.id,
+                expected: event.version,
+                actual: projected_version,
+            });
+        }
+        if projected_version < event.version {
+            // Live delivery can reach the projector out of order. Compensate only
+            // from the durable history of this aggregate, before exposing any rows.
+            let mut prefix = state
+                .events
+                .iter()
+                .filter(|stored| {
+                    stored.id == event.id
+                        && stored.command.version > projected_version
+                        && stored.command.version <= event.version
+                })
+                .map(StoredChatEvent::to_event)
+                .collect::<Vec<_>>();
+            prefix.sort_unstable_by_key(|stored| stored.command.version);
+
+            let mut predecessor = projected_version;
+            for stored in &prefix {
+                if stored.version != predecessor {
+                    return Err(RepositoryError::Concurrency {
+                        aggregate_id: event.id,
+                        expected: stored.version,
+                        actual: predecessor,
+                    });
+                }
+                predecessor = stored.command.version;
+            }
+            if predecessor != event.version {
+                return Err(RepositoryError::Concurrency {
+                    aggregate_id: event.id,
+                    expected: event.version,
+                    actual: predecessor,
+                });
+            }
+            for stored in &prefix {
+                Self::project_ordered(&mut state, stored);
+            }
+        }
+        Self::project_ordered(&mut state, event);
+        Ok(())
+    }
+
+    fn project_ordered(state: &mut State, event: &DomainEventData<Chat>) {
+        let existing = state.messages.get(&event.id);
+        if existing.is_some_and(|row| row.version >= event.command.version) {
+            return;
+        }
+        let message = build_message(event, existing);
         let command_name = event.command.command_name.as_str();
         state.messages.insert(message.id, message.clone());
 
@@ -202,7 +252,6 @@ impl InMemoryChatStore {
                 }
             }
         }
-        Ok(())
     }
 }
 
@@ -348,18 +397,16 @@ impl ChatQueryRepository for InMemoryChatStore {
 #[async_trait]
 impl RebuildService for InMemoryChatStore {
     async fn rebuild_all(&self) -> Result<u64, RepositoryError> {
-        let mut events = {
-            let mut state = self.state.write().expect("store lock");
-            state.messages.clear();
-            state.inbox.clear();
-            // Cursors may be advanced by read_inbox itself and are not fully derivable
-            // from domain events; preserve them rather than moving users backwards.
-            state
-                .events
-                .iter()
-                .map(StoredChatEvent::to_event)
-                .collect::<Vec<_>>()
-        };
+        let mut state = self.state.write().expect("store lock");
+        state.messages.clear();
+        state.inbox.clear();
+        // Cursors may be advanced by read_inbox itself and are not fully derivable
+        // from domain events; preserve them rather than moving users backwards.
+        let mut events = state
+            .events
+            .iter()
+            .map(StoredChatEvent::to_event)
+            .collect::<Vec<_>>();
         events.sort_by(|left, right| {
             left.command
                 .version
@@ -367,7 +414,7 @@ impl RebuildService for InMemoryChatStore {
                 .then_with(|| left.id.cmp(&right.id))
         });
         for event in &events {
-            self.project(event)?;
+            Self::project_ordered(&mut state, event);
         }
         Ok(events.len() as u64)
     }
