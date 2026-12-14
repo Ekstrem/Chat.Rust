@@ -84,22 +84,31 @@ impl InMemoryChatStore {
 
     fn append(&self, event: &DomainEventData<Chat>) -> Result<(), RepositoryError> {
         let mut state = self.state.write().expect("store lock");
-        if state
+        if let Some(stored) = state
             .events
             .iter()
-            .any(|stored| stored.command.correlation_token == event.command.correlation_token)
+            .find(|stored| stored.command.correlation_token == event.command.correlation_token)
         {
-            return Ok(());
+            if stored.id == event.id && stored.command.version == event.command.version {
+                return Ok(());
+            }
+            // Fail durable dispatch so the losing candidate never reaches the projector.
+            return Err(RepositoryError::Failure(
+                "correlation token is already assigned to another event".to_owned(),
+            ));
         }
-        if let Some(existing) = state
+        let actual = state
             .events
             .iter()
-            .find(|stored| stored.id == event.id && stored.command.version == event.command.version)
-        {
+            .filter(|stored| stored.id == event.id)
+            .map(|stored| stored.command.version)
+            .max()
+            .unwrap_or(0);
+        if actual != event.version {
             return Err(RepositoryError::Concurrency {
                 aggregate_id: event.id,
-                expected: event.command.version,
-                actual: existing.command.version,
+                expected: event.version,
+                actual,
             });
         }
         state.events.push(StoredChatEvent::from_event(event));

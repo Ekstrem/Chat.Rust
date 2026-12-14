@@ -97,9 +97,13 @@ impl ChatCommands {
             request.reply_to,
             request.extended_fields.as_ref(),
         );
-        self.await_completion(completion, request.correlation_token)
-            .await?;
-        Ok(map_result(result, version_warning, None))
+        self.complete_result(
+            completion,
+            request.correlation_token,
+            result,
+            version_warning,
+        )
+        .await
     }
 
     pub async fn add_attachment(
@@ -136,13 +140,13 @@ impl ChatCommands {
             0,
         );
         let result = aggregate.add_attachment(&command, request.attachment_id);
-        self.await_completion(completion, request.correlation_token)
-            .await?;
-        Ok(map_result(
+        self.complete_result(
+            completion,
+            request.correlation_token,
             result,
             version_warning,
-            Some(request.message_id),
-        ))
+        )
+        .await
     }
 
     pub async fn read_message(
@@ -179,34 +183,35 @@ impl ChatCommands {
             0,
         );
         let result = aggregate.read_message(&command, &request.addressee);
-        self.await_completion(completion, request.correlation_token)
-            .await?;
-        Ok(map_result(
+        self.complete_result(
+            completion,
+            request.correlation_token,
             result,
             version_warning,
-            Some(request.message_id),
-        ))
+        )
+        .await
     }
 
-    async fn await_completion(
+    async fn complete_result(
         &self,
         completion: AggregateCompletion,
         correlation_token: Uuid,
-    ) -> Result<(), ApplicationError> {
-        match completion.wait().await {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                if self
-                    .repository
-                    .get_by_correlation_token(correlation_token)
-                    .await?
-                    .is_some()
-                {
-                    return Ok(());
-                }
-                Err(ApplicationError::Completion(error.to_string()))
+        result: chat_domain::ChatResult,
+        version_warning: Option<String>,
+    ) -> Result<ChatOperationResult, ApplicationError> {
+        if let Err(error) = completion.wait().await {
+            // A concurrent retry may have committed the token under a different
+            // aggregate ID. Acknowledge the persisted event, not this candidate.
+            if let Some(persisted) = self
+                .repository
+                .get_by_correlation_token(correlation_token)
+                .await?
+            {
+                return Ok(ChatOperationResult::ok(persisted.id(), std::iter::empty()));
             }
+            return Err(ApplicationError::Completion(error.to_string()));
         }
+        Ok(map_result(result, version_warning))
     }
 }
 
@@ -242,7 +247,6 @@ fn resolve_command_version(
 fn map_result(
     result: chat_domain::ChatResult,
     version_warning: Option<String>,
-    fallback_id: Option<Uuid>,
 ) -> ChatOperationResult {
     let mut reasons = result.reasons().to_vec();
     if let Some(warning) = version_warning {
@@ -252,8 +256,7 @@ fn map_result(
     }
     match result.result() {
         DomainOperationResult::Success | DomainOperationResult::WithWarnings => {
-            let id = fallback_id.unwrap_or_else(|| result.event().id);
-            ChatOperationResult::ok(id, reasons)
+            ChatOperationResult::ok(result.business_operation_data().model().id(), reasons)
         }
         DomainOperationResult::Exception => ChatOperationResult::fail(reasons),
     }

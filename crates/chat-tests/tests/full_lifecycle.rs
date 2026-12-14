@@ -156,6 +156,35 @@ async fn correlation_token_makes_send_idempotent() {
     assert_eq!(harness.store.event_count(), 1);
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_retries_acknowledge_one_persisted_and_projected_message() {
+    let harness = Harness::new().await;
+    let token = Uuid::new_v4();
+    let request = harness.send(token, "concurrent retry");
+    // Both command futures reach completion.wait() before the spawned publishers
+    // run on this current-thread executor, so both correlation lookups miss.
+    let (left, right) = tokio::join!(
+        harness.commands.send_message(request.clone()),
+        harness.commands.send_message(request),
+    );
+    let (left, right) = (left.unwrap(), right.unwrap());
+    assert!(left.success && right.success);
+    assert_eq!(harness.store.event_count(), 1);
+    assert_eq!(left.message_id, right.message_id);
+    let persisted = harness
+        .store
+        .get_by_correlation_token(token)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(persisted.id, left.message_id);
+
+    harness.bus.wait_for_idle().await;
+    let recent = harness.queries.recent(0, 200, Some("Chat")).await.unwrap();
+    assert_eq!(recent.messages.len(), 1);
+    assert_eq!(recent.messages[0].message_id, left.message_id);
+}
+
 #[tokio::test]
 async fn invalid_command_and_missing_message_have_uniform_results() {
     let harness = Harness::new().await;
