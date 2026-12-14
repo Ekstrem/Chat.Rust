@@ -17,6 +17,7 @@ use tokio::net::TcpListener;
 use crate::{
     controllers,
     identity::{AuthPolicy, BudgetCqrsAuth, BudgetCqrsAuthError},
+    metrics::MessagesMetrics,
     notifications::NotificationService,
     AppState,
 };
@@ -84,7 +85,9 @@ pub async fn build_budget_cqrs_host(
     security: BudgetCqrsSecurity,
 ) -> Result<BudgetCqrsHost, RepositoryError> {
     let log = IntegrationEventLog::new(read_pool.clone());
-    let notifications = NotificationService::new(log.clone())
+    let metrics =
+        MessagesMetrics::new().map_err(|error| RepositoryError::Failure(error.to_string()))?;
+    let notifications = NotificationService::new(log.clone(), metrics)
         .with_heartbeat(options.notification_heartbeat)
         .with_max_streams(options.max_notification_streams);
     let storage = PostgresChatStore::new(command_pool, read_pool);

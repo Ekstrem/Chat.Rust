@@ -25,7 +25,9 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/hc", get(health_check))
         .route("/health", get(health));
     if state.notifications.is_some() {
-        router = router.route("/notifications/stream", get(crate::notifications::stream));
+        router = router
+            .route("/notifications/stream", get(crate::notifications::stream))
+            .route("/metrics", get(crate::metrics::scrape));
     }
     router.with_state(state)
 }

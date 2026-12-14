@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::Stream;
 use uuid::Uuid;
 
-use crate::{controllers::ApiError, identity::identity, AppState};
+use crate::{controllers::ApiError, identity::identity, metrics::MessagesMetrics, AppState};
 
 const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_STREAMS: usize = 128;
@@ -37,20 +37,26 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub(crate) struct NotificationService {
     log: IntegrationEventLog,
+    metrics: MessagesMetrics,
     heartbeat: Duration,
     slots: Arc<Semaphore>,
     shutdown: watch::Sender<bool>,
 }
 
 impl NotificationService {
-    pub(crate) fn new(log: IntegrationEventLog) -> Self {
+    pub(crate) fn new(log: IntegrationEventLog, metrics: MessagesMetrics) -> Self {
         let (shutdown, _) = watch::channel(false);
         Self {
             log,
+            metrics,
             heartbeat: DEFAULT_HEARTBEAT,
             slots: Arc::new(Semaphore::new(DEFAULT_MAX_STREAMS)),
             shutdown,
         }
+    }
+
+    pub(crate) fn metrics(&self) -> &MessagesMetrics {
+        &self.metrics
     }
 
     /// Defaults to 15 seconds of idle time. Zero disables the SSE heartbeat.
@@ -107,6 +113,7 @@ impl NotificationService {
             receiver,
             done,
             slot: Some(slot),
+            metrics: self.metrics.clone(),
         });
         let mut response = if self.heartbeat.is_zero() {
             sse.into_response()
@@ -262,6 +269,7 @@ struct ClientStream {
     receiver: mpsc::Receiver<Event>,
     done: oneshot::Receiver<()>,
     slot: Option<OwnedSemaphorePermit>,
+    metrics: MessagesMetrics,
 }
 
 impl Stream for ClientStream {
@@ -277,7 +285,11 @@ impl Stream for ClientStream {
             return Poll::Ready(None);
         }
         match self.receiver.poll_recv(cx) {
-            Poll::Ready(Some(event)) => Poll::Ready(Some(Ok(event))),
+            Poll::Ready(Some(event)) => {
+                // Count outgoing frames, including replay, not journal rows or heartbeats.
+                self.metrics.event_sent();
+                Poll::Ready(Some(Ok(event)))
+            }
             Poll::Ready(None) => {
                 self.slot = None;
                 Poll::Ready(None)
@@ -368,6 +380,7 @@ mod tests {
             receiver,
             done,
             slot: Some(slots.clone().try_acquire_owned().unwrap()),
+            metrics: MessagesMetrics::new().unwrap(),
         };
         assert_eq!(slots.available_permits(), 0);
         done_sender.send(()).unwrap();

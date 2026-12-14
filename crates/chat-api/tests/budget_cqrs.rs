@@ -94,7 +94,13 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
         "journal must be committed at HTTP 200"
     );
 
+    assert_eq!(
+        sse_scrape(&app).await,
+        0,
+        "a committed journal row is not a delivered event"
+    );
     let first = frame(live.body_mut()).await;
+    assert_eq!(sse_scrape(&app).await, 1);
     assert_eq!(first["messageId"], sent["messageId"]);
     assert_eq!(first["correlationId"], token.to_string());
     assert_eq!(first["from"], "@BE");
@@ -163,6 +169,11 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     let mut resumed = subscribe(&app, &product, Some(first_cursor)).await;
     assert_eq!(resumed.status(), StatusCode::OK);
     assert_eq!(frame(resumed.body_mut()).await, second);
+    assert_eq!(
+        sse_scrape(&app).await,
+        3,
+        "replayed frames count as delivered"
+    );
     drop(resumed);
 
     // Reproduce a crash between domain commit and journal commit and repair it
@@ -287,6 +298,38 @@ async fn call(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
     let status = result.status();
     let bytes = result.into_body().collect().await.unwrap().to_bytes();
     (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn sse_scrape(app: &Router) -> u64 {
+    let response = app
+        .clone()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_TYPE],
+        "text/plain; charset=utf-8; version=0.0.4"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(text.contains("# TYPE chat_service_info gauge"));
+    assert!(text.contains("# TYPE chat_sse_events_sent_total counter"));
+    let gauge = text
+        .lines()
+        .find(|line| line.starts_with("chat_service_info{"))
+        .unwrap();
+    assert!(gauge.contains(r#"otel_scope_name="Chat.Service""#));
+    assert!(gauge.contains(r#"service="chat-messages""#));
+    assert!(gauge.contains(r#"service_name="chat-messages""#));
+    assert!(gauge.ends_with(" 1"));
+    let counter = text
+        .lines()
+        .find(|line| line.starts_with("chat_sse_events_sent_total{"))
+        .unwrap();
+    assert!(counter.contains(r#"event_type="chat.message-addressed.v1""#));
+    assert!(counter.contains(r#"otel_scope_name="Chat.Sse""#));
+    counter.split_whitespace().last().unwrap().parse().unwrap()
 }
 
 async fn subscribe(app: &Router, product: &str, cursor: Option<&str>) -> axum::response::Response {

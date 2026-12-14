@@ -4,6 +4,7 @@ mod budget_cqrs;
 mod controllers;
 mod identity;
 mod jwt;
+mod metrics;
 mod notifications;
 #[cfg(test)]
 mod tests;

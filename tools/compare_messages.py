@@ -150,6 +150,21 @@ def event(response):
     raise AssertionError("SSE event missing")
 
 
+def messages_metrics(base):
+    with request(base, "/metrics", headers={"Accept": "text/plain; version=0.0.4"}) as response:
+        content_type = response.headers.get("Content-Type")
+        samples = response.read().decode().splitlines()
+        code = response.status
+    schema = {}
+    for name in ("chat_service_info", "chat_sse_events_sent_total"):
+        metric_type = next(line.rsplit(" ", 1)[-1] for line in samples if line.startswith(f"# TYPE {name} "))
+        sample = next(line for line in samples if line.startswith(f"{name}{{"))
+        raw_labels, values = sample[len(name) + 1:].split("}", 1)
+        labels = dict((key, value.strip('"')) for key, value in (pair.split("=", 1) for pair in raw_labels.split(",")))
+        schema[name] = dict(type=metric_type, labels=labels, value=int(values.split()[0]))
+    return code, dict(contentType=content_type, metrics=schema)
+
+
 def reject_journal_append(psql, base, jwt, payload):
     """Fault applied only to a newly created fixture database for this run."""
     journal = '"ReadModel"."integration_events"'
@@ -280,6 +295,11 @@ def compare(access, dotnet, rust, machine, fault_connections=None):
     record("recent_blank_service_product", lifecycle_views[0][1], lifecycle_views[1][1])
     assert published[0] == published[1], published
     assert published[0][2] == dict(eventType="chat.message-addressed.v1", product=source, **{"from": role, "to": target})
+    samples = [messages_metrics(base) for base in endpoints]
+    for code, sample in samples:
+        assert code == 200 and sample["metrics"]["chat_service_info"]["value"] == 1
+        assert sample["metrics"]["chat_sse_events_sent_total"]["value"] == 2, sample
+    record("anonymous_metrics_service_info_and_sse_counter", *samples)
     print("MATCH authenticated send/retry, SSE live/replay and cross-product inbox with original AccessControl")
     if fault_connections:
         fixture = command(text="Fixture: journal append rejected")

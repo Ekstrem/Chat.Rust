@@ -45,7 +45,10 @@ the missing notification. HTTP 200 counts alone do not prove that the journal
 work completed in a benchmark.
 `GET /hc` is on `127.0.0.1:8090` by default. `GET /notifications/stream?product=Chat`
 supports live delivery and `Last-Event-ID` replay. `CHAT_SSE_HEARTBEAT_MS` defaults
-to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`.
+to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`. The anonymous `/metrics` scrape
+exports `chat_service_info` and `chat_sse_events_sent_total` in Prometheus text
+format. The latter counts outgoing events (live or replay), not journal writes
+or heartbeats. .NET runtime, process and Npgsql-specific series are not emulated.
 
 For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
 `AuthMode=required`. Provide the HS256 signing key via `CHAT_JWT_SIGNING_KEY`
