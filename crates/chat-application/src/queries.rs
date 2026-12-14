@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chat_internal_contracts::{
     deterministic_id, InboxItemView, InboxRowReadModel, InboxView, LastReadReadModel,
-    MessageReadModel, ReadCursorView, SummaryItemView, SummaryView,
+    MessageReadModel, MessageView, ReadCursorView, SummaryItemView, SummaryView,
 };
 use dtf_seedworks::RepositoryError;
 
@@ -156,11 +156,11 @@ impl ChatQueries {
         })
     }
 
-    pub async fn search(
-        &self,
-        query: &SearchQuery,
-    ) -> Result<Vec<MessageReadModel>, RepositoryError> {
-        self.repository.search_messages(query).await
+    pub async fn search(&self, query: &SearchQuery) -> Result<Vec<MessageView>, RepositoryError> {
+        self.repository
+            .search_messages(query)
+            .await
+            .map(|rows| rows.into_iter().map(MessageView::from).collect())
     }
 
     pub async fn last_timestamp(&self) -> Result<i64, RepositoryError> {

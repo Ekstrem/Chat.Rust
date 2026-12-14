@@ -122,4 +122,35 @@ pub struct SummaryView {
     pub messages: Vec<SummaryItemView>,
 }
 
-pub type MessageView = MessageReadModel;
+/// Search response. Persistence metadata is internal to the Materialized View.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageView {
+    pub id: Uuid,
+    pub product: String,
+    pub role: String,
+    pub timestamp: i64,
+    pub to: Vec<AddresseeView>,
+    pub text: String,
+    pub attachments: Vec<Uuid>,
+    pub reply_to: Option<Uuid>,
+    pub extended_fields: BTreeMap<String, String>,
+    pub read_receipts: Vec<ReadReceiptView>,
+}
+
+impl From<MessageReadModel> for MessageView {
+    fn from(row: MessageReadModel) -> Self {
+        Self {
+            id: row.id,
+            product: row.product,
+            role: row.role,
+            timestamp: row.timestamp,
+            to: row.to,
+            text: row.text,
+            attachments: row.attachments,
+            reply_to: row.reply_to,
+            extended_fields: row.extended_fields,
+            read_receipts: row.read_receipts,
+        }
+    }
+}

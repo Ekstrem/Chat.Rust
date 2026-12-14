@@ -39,7 +39,15 @@ fn valid_send_creates_event_and_all_value_objects() {
 
 #[test]
 fn text_rules_match_dotnet_contract() {
-    for invalid in ["", " \t\n", "\u{feff}hello", "hello\u{fffd}"] {
+    for invalid in [
+        "",
+        " \t\n",
+        "\u{feff}hello",
+        "hello\u{fffd}",
+        "hello\0world",
+        "hello\u{0085}world",
+        "hello\u{007f}world",
+    ] {
         let result = send(invalid, "@DO");
         assert_eq!(
             result.result(),
@@ -47,7 +55,13 @@ fn text_rules_match_dotnet_contract() {
             "{invalid:?}"
         );
         assert!(result.reasons()[0].starts_with("text:"));
+        assert!(result.try_event().is_err());
     }
+
+    let valid = "Привет\tмир\r\n😀";
+    let result = send(valid, "@DO");
+    assert_eq!(result.result(), DomainOperationResult::Success);
+    assert_eq!(result.business_operation_data().model().text.value, valid);
 
     assert_eq!(
         MessageText::try_create(Some(&"a".repeat(32_768)))

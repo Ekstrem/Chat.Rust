@@ -96,8 +96,23 @@ async fn attachment_read_and_feed_routes_wait_for_the_single_projection() {
     assert_eq!(search_status, StatusCode::OK);
     let found = found.as_array().unwrap();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0]["attachments"][0], attachment_id.to_string());
-    assert_eq!(found[0]["readReceipts"].as_array().unwrap().len(), 1);
+    let timestamp = found[0]["timestamp"].as_i64().unwrap();
+    let receipt_moment = found[0]["readReceipts"][0]["moment"].as_i64().unwrap();
+    assert_eq!(
+        found[0],
+        json!({
+            "id": message_id,
+            "product": "Chat",
+            "role": "@BE",
+            "timestamp": timestamp,
+            "to": [{"product": "Chat", "role": "@DO"}],
+            "text": "projected",
+            "attachments": [attachment_id],
+            "replyTo": null,
+            "extendedFields": {},
+            "readReceipts": [{"product": "Chat", "role": "@DO", "moment": receipt_moment}]
+        })
+    );
 
     let (recent_status, recent) =
         json_call(&app, get("/messages/recent?since=0&limit=200&product=Chat")).await;
@@ -241,29 +256,110 @@ async fn required_header_identity_enforces_self_checks() {
 }
 
 #[tokio::test]
+async fn send_rejects_malformed_utf8_and_disallowed_control_characters() {
+    let app = build_single_app(true).await;
+    let mut bytes = serde_json::to_vec(&send_body("bad-byte-placeholder")).unwrap();
+    let start = bytes
+        .windows(b"bad-byte-placeholder".len())
+        .position(|window| window == b"bad-byte-placeholder")
+        .unwrap();
+    bytes[start] = 0xff;
+    let invalid_utf8 = Request::post("/messages/send")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(bytes))
+        .unwrap();
+    let (status, _) = json_call(&app, invalid_utf8).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    for text in [
+        "contains a \0 NUL",
+        "contains \u{0085}",
+        "contains \u{fffd}",
+    ] {
+        let (status, body) = json_call(&app, post("/messages/send", send_body(text))).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{text:?}");
+        assert!(body["reasons"][0].as_str().unwrap().starts_with("text:"));
+    }
+
+    let (status, recent) = json_call(&app, get("/messages/recent")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(recent["messages"], json!([]));
+}
+
+#[tokio::test]
 #[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
 async fn postgres_backend_serves_the_same_http_contract() {
     let url = std::env::var("DTF_TEST_POSTGRES")
         .expect("set DTF_TEST_POSTGRES for the explicit PostgreSQL API test");
     let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let encoding: String = sqlx::query_scalar("SHOW server_encoding")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(encoding, "UTF8");
     let app = build_postgres_app(pool, true).await.unwrap();
-    let text = format!("postgres-api-{}", Uuid::new_v4().simple());
+    let product = format!("pg-{}", Uuid::new_v4().simple());
+    let prefix = format!("postgres-api-{}", Uuid::new_v4().simple());
+    let text = format!("{prefix}: Привет, мир\t😀\r\nвторая строка");
+    let mut payload = send_body(&text);
+    payload["product"] = json!(product);
 
-    let (send_status, sent) = json_call(&app, post("/messages/send", send_body(&text))).await;
+    let (send_status, sent) = json_call(&app, post("/messages/send", payload)).await;
     assert_eq!(send_status, StatusCode::OK);
+    assert_eq!(sent["success"], true);
     let message_id = sent["messageId"].as_str().unwrap();
 
-    let (search_status, found) = json_call(
+    let (recent_status, recent) =
+        json_call(&app, get(&format!("/messages/recent?product={product}"))).await;
+    assert_eq!(recent_status, StatusCode::OK);
+    assert_eq!(recent["messages"].as_array().unwrap().len(), 1);
+    let recent_message = &recent["messages"][0];
+    assert_eq!(recent_message["messageId"], message_id);
+    assert_eq!(recent_message["from"], "@BE");
+    assert_eq!(
+        recent_message["text"].as_str().unwrap().as_bytes(),
+        text.as_bytes()
+    );
+
+    let (inbox_status, inbox) = json_call(
         &app,
-        get(&format!(
-            "/messages/search?text={text}&product=Chat&limit=100"
-        )),
+        get(&format!("/messages/inbox?role=%40DO&product={product}")),
     )
     .await;
+    assert_eq!(inbox_status, StatusCode::OK);
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox["messages"][0]["messageId"], message_id);
+    assert_eq!(
+        inbox["messages"][0]["text"].as_str().unwrap().as_bytes(),
+        text.as_bytes()
+    );
+
+    let mut decoy = send_body(&format!("{prefix}: другому получателю"));
+    decoy["product"] = json!(product);
+    decoy["to"] = json!("@TE");
+    let (status, decoy) = json_call(&app, post("/messages/send", decoy)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(decoy["messageId"], message_id);
+
+    let search_uri = format!("/messages/search?text={prefix}&product={product}");
+    let (status, all_matches) = json_call(&app, get(&search_uri)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(all_matches.as_array().unwrap().len(), 2);
+    let (status, limited) = json_call(&app, get(&format!("{search_uri}&limit=1"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(limited.as_array().unwrap().len(), 1);
+    assert!(all_matches.as_array().unwrap().contains(&limited[0]));
+
+    let (search_status, found) =
+        json_call(&app, get(&format!("{search_uri}&to=%40DO&limit=1"))).await;
     assert_eq!(search_status, StatusCode::OK);
     let found = found.as_array().unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0]["id"], message_id);
+    assert_eq!(
+        found[0]["text"].as_str().unwrap().as_bytes(),
+        text.as_bytes()
+    );
 }
 
 fn send_body(text: &str) -> Value {

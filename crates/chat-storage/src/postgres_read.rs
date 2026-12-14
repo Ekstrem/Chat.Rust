@@ -453,9 +453,12 @@ impl ChatQueryRepository for PostgresChatReadStore {
         if let Some(timestamp) = query.timestamp {
             sql.push(" AND \"Timestamp\" = ").push_bind(timestamp);
         }
-        // The addressee filter has .NET-specific matching rules and is applied
-        // by search_matches below. The SQL LIMIT must not precede that filter.
+        let limit = if query.limit <= 0 { 100 } else { query.limit };
+        let addressee = non_empty_filter(&query.to);
         sql.push(" ORDER BY \"Timestamp\" DESC");
+        if addressee.is_none() {
+            sql.push(" LIMIT ").push_bind(i64::from(limit));
+        }
 
         let rows = sql
             .build()
@@ -466,12 +469,15 @@ impl ChatQueryRepository for PostgresChatReadStore {
             .into_iter()
             .map(decode_message)
             .collect::<Result<Vec<_>, _>>()?;
-        messages.retain(|row| crate::search_matches(row, query));
-        messages.truncate(if query.limit <= 0 {
-            100
-        } else {
-            query.limit as usize
-        });
+        if let Some(addressee) = addressee {
+            // Match .NET recipient semantics before limiting the result.
+            messages.retain(|row| {
+                row.to
+                    .iter()
+                    .any(|item| crate::matches_addressee(item, addressee))
+            });
+            messages.truncate(limit as usize);
+        }
         Ok(messages)
     }
 

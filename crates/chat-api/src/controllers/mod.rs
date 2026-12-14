@@ -21,8 +21,13 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/messages/recent", get(messages::recent))
         .route("/messages/search", get(messages::search))
         .route("/messages/last-timestamp", get(messages::last_timestamp))
+        .route("/hc", get(health_check))
         .route("/health", get(health))
         .with_state(state)
+}
+
+async fn health_check() -> Json<&'static str> {
+    Json("ok")
 }
 
 async fn health() -> Json<serde_json::Value> {

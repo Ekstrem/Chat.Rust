@@ -30,6 +30,14 @@ impl MessageText {
                 "text: обнаружены символы-заменители (нарушена кодировка UTF-8)",
             ));
         }
+        if text
+            .chars()
+            .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+        {
+            return Err(DomainError::new(
+                "text: управляющие символы запрещены (кроме \\n, \\r, \\t)",
+            ));
+        }
         if text.len() > Self::MAX_BYTES {
             return Err(DomainError::new(format!(
                 "text: превышен предел {} байт UTF-8",
