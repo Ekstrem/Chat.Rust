@@ -4,7 +4,8 @@ use chat_api::{
     build_budget_cqrs_host, build_cqrs_command_host, build_postgres_app, build_replica_query_host,
     build_single_app, BudgetCqrsOptions, BudgetCqrsSecurity,
 };
-use chat_storage::HttpAccessVerdictClient;
+use chat_application::AccessVerdictClient;
+use chat_storage::{GrpcAccessVerdictClient, HttpAccessVerdictClient};
 use dtf_crosscutting::DeploymentProfile;
 use tracing_subscriber::EnvFilter;
 
@@ -31,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let command = command_url.ok_or("CQRS Command requires CHAT_POSTGRES_URL")?;
                 let read = read_url.ok_or("CQRS Command requires CHAT_READ_POSTGRES_URL")?;
-                let security = budget_security(allow_anonymous)?;
+                let security = budget_security(allow_anonymous, profile)?;
                 let bypass_auth = security.is_bypass();
                 let (command_pool, read_primary) = tokio::try_join!(
                     sqlx::PgPool::connect(&command),
@@ -52,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let replica_url =
                     replica_url.ok_or("CQRS Query requires CHAT_QUERY_POSTGRES_URL")?;
-                let security = budget_security(allow_anonymous)?;
+                let security = budget_security(allow_anonymous, profile)?;
                 let bypass_auth = security.is_bypass();
                 let pool = sqlx::PgPool::connect(&replica_url).await?;
                 let host =
@@ -70,7 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if profile == DeploymentProfile::BudgetCqrs {
         let command = command_url.ok_or("BudgetCqrs requires CHAT_POSTGRES_URL")?;
         let read = read_url.ok_or("BudgetCqrs requires CHAT_READ_POSTGRES_URL")?;
-        let security = budget_security(allow_anonymous)?;
+        let security = budget_security(allow_anonymous, profile)?;
         let bypass_auth = security.is_bypass();
         let options = notification_options()?;
         let (command_pool, read_pool) = tokio::try_join!(
@@ -121,6 +122,7 @@ fn notification_options() -> Result<BudgetCqrsOptions, Box<dyn std::error::Error
 
 fn budget_security(
     allow_anonymous: Option<bool>,
+    profile: DeploymentProfile,
 ) -> Result<BudgetCqrsSecurity, Box<dyn std::error::Error>> {
     let mode = optional_env("AuthMode")?.map(|value| value.trim().to_ascii_lowercase());
     let bypass = match mode.as_deref() {
@@ -142,11 +144,27 @@ fn budget_security(
         .ok_or(
             "BudgetCqrs JWT requires CHAT_ACCESS_CONTROL_TOKEN (or Services__AccessControlToken)",
         )?;
-    let url = optional_env("CHAT_ACCESS_CONTROL_URL")?
-        .or(optional_env("Services__AccessControl")?)
-        .unwrap_or_else(|| "http://127.0.0.1:8092/".to_owned());
-    let access = HttpAccessVerdictClient::new(&url, &token)?;
-    Ok(BudgetCqrsSecurity::required(&key, Arc::new(access))?)
+    let transport = optional_env("CHAT_ACCESS_CONTROL_TRANSPORT")?;
+    let access: Arc<dyn AccessVerdictClient> = match transport.as_deref() {
+        None | Some("http") => {
+            let url = optional_env("CHAT_ACCESS_CONTROL_URL")?
+                .or(optional_env("Services__AccessControl")?)
+                .unwrap_or_else(|| "http://127.0.0.1:8092/".to_owned());
+            Arc::new(HttpAccessVerdictClient::new(&url, &token)?)
+        }
+        Some("grpc") if profile == DeploymentProfile::BudgetCqrs => {
+            let origin = optional_env("CHAT_ACCESS_CONTROL_GRPC_URL")?
+                .ok_or("gRPC AccessControl requires CHAT_ACCESS_CONTROL_GRPC_URL")?;
+            Arc::new(GrpcAccessVerdictClient::new(&origin, &token)?)
+        }
+        Some("grpc") => return Err("gRPC AccessControl is only enabled for BudgetCqrs".into()),
+        _ => return Err("CHAT_ACCESS_CONTROL_TRANSPORT must be http or grpc".into()),
+    };
+    tracing::info!(
+        transport = transport.as_deref().unwrap_or("http"),
+        "AccessControl transport selected"
+    );
+    Ok(BudgetCqrsSecurity::required(&key, access)?)
 }
 
 async fn shutdown_signal() {

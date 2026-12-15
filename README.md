@@ -75,6 +75,28 @@ only health and metrics routes are anonymous; registration belongs to another se
 Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
 bypass run to compare against the original bypass benchmark.
 
+#### Opt-in gRPC AccessControl preview (MRD-001)
+
+HTTP remains the default. Set `CHAT_ACCESS_CONTROL_TRANSPORT=grpc` and
+`CHAT_ACCESS_CONTROL_GRPC_URL` to the verified AccessControl HTTP/2 origin in
+authenticated `BudgetCqrs`. Use `https://` with a trusted server certificate;
+cleartext HTTP/2 is for isolated dev/test only. The existing
+`CHAT_ACCESS_CONTROL_TOKEN` remains the machine bearer. The gRPC path never
+calls the HTTP adapter on a per-request failure. Only an explicit `allowed=true`
+allows the operation: a policy denial, bad/missing answer, non-OK status or
+deadline fails closed. Logs distinguish policy denial from RPC failure without
+recording credentials, request addresses, or free-form remote error messages.
+
+`crates/chat-storage/proto/access-verdict-v1.proto` is the exact draft from
+`Chat@15889ded769b25acb8ca930bdcf6c92db2ca94dd` (Git blob
+`6ab8f3c64a3dde53f9f8128e136004b8502f9a9b`). The existing Messages verdict port
+does not supply trusted topic or quota metadata; those optional fields stay
+absent and scalar parameters use server defaults as with the HTTP adapter.
+Local RPC and PostgreSQL tests are not evidence of parity with a deployed server.
+Use the [dev acceptance matrix](https://github.com/Ekstrem/Chat/blob/af43baf2ba3de0123067eb587a239f5b8fd3f37f/04-architecture/contracts/access-verdict-dev-acceptance.md)
+once the server SHA and endpoint are confirmed. Keep the diagnostics-first
+deployment on HTTP until that separate verification.
+
 Authenticated `send`/retry, attachment and read-receipt projections, Search,
 Recent, SSE live/replay, and cross-product inbox and cursor can be compared
 locally against the original .NET Messages and AccessControl with

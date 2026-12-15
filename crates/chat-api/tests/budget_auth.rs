@@ -16,7 +16,7 @@ use axum::{
     Json, Router,
 };
 use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions, BudgetCqrsSecurity};
-use chat_storage::HttpAccessVerdictClient;
+use chat_storage::{GrpcAccessVerdictClient, HttpAccessVerdictClient};
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
 use serde_json::{json, Value};
@@ -352,6 +352,46 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
             "unexpected request data in exposition"
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated PostgreSQL database in DTF_TEST_POSTGRES"]
+async fn budget_cqrs_grpc_unavailability_denies_without_writing() {
+    let url = std::env::var("DTF_TEST_POSTGRES").expect("set DTF_TEST_POSTGRES");
+    let command = PgPool::connect(&url).await.unwrap();
+    let read = PgPool::connect(&url).await.unwrap();
+    // Reserve the port without listening: no AccessControl server on this endpoint.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let endpoint = format!("http://{}", socket.local_addr().unwrap());
+    let adapter = GrpcAccessVerdictClient::new(&endpoint, MACHINE_TOKEN).unwrap();
+    let security = BudgetCqrsSecurity::required(KEY, Arc::new(adapter)).unwrap();
+    let host = build_budget_cqrs_host(
+        command.clone(),
+        read.clone(),
+        BudgetCqrsOptions::default(),
+        security,
+    )
+    .await
+    .unwrap();
+    let source = format!("GrpcIT{}", Uuid::new_v4().simple());
+    let user = jwt(&source, "@BE", "agent");
+    let token = Uuid::new_v4();
+    let (status, error) = respond(
+        &host.router(),
+        send(&user, &source, "@BE", "@DO@Peer", token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        error["reasons"],
+        json!(["access-control: gRPC call failed"])
+    );
+    assert_eq!(durable_subject(&command, token).await, None);
+    let rows: i64 = sqlx::query_scalar(r#"SELECT count(*) FROM "ReadModel"."integration_events" WHERE "Payload"->>'correlationId' = $1"#)
+        .bind(token.to_string()).fetch_one(&read).await.unwrap();
+    assert_eq!(rows, 0);
+    drop(socket);
 }
 
 fn is_http_count(line: &str, route: &str, method: &str, status: &str) -> bool {

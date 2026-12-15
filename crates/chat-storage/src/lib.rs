@@ -1,6 +1,7 @@
 //! Chat persistence and projections. InMemory is the deterministic Single-profile
 //! implementation; PostgreSQL adapters reuse the same pure projection mapping.
 
+mod access_grpc;
 mod access_http;
 mod in_memory;
 mod integration_log;
@@ -10,6 +11,7 @@ mod postgres_projection;
 mod postgres_read;
 mod projection;
 
+pub use access_grpc::{AccessGrpcConfigError, GrpcAccessVerdictClient};
 pub use access_http::{AccessHttpConfigError, HttpAccessVerdictClient};
 pub use in_memory::{InMemoryChatStore, MessageEventHandler, MessageEventStoreHandler};
 pub use integration_log::{AddressedIntegrationEvent, IntegrationEventLog, StoredIntegrationEvent};

@@ -160,7 +160,7 @@ struct WireVerdict {
     escalation_role: Option<String>,
 }
 
-fn parse_base(input: &str) -> Result<Url, AccessHttpConfigError> {
+pub(crate) fn parse_base(input: &str) -> Result<Url, AccessHttpConfigError> {
     let input = input.trim();
     // Reject even empty user info and missing authority before URL normalization.
     let authority = input
@@ -188,7 +188,7 @@ fn parse_base(input: &str) -> Result<Url, AccessHttpConfigError> {
     Ok(url)
 }
 
-fn bearer_header(service_token: &str) -> Result<HeaderValue, AccessHttpConfigError> {
+pub(crate) fn bearer_header(service_token: &str) -> Result<HeaderValue, AccessHttpConfigError> {
     // RFC 6750 b64token; the caller provides the raw token, not a header value.
     let token = service_token.trim_end_matches('=');
     if token.is_empty()
@@ -202,7 +202,7 @@ fn bearer_header(service_token: &str) -> Result<HeaderValue, AccessHttpConfigErr
         .map_err(|_| AccessHttpConfigError::InvalidServiceToken)
 }
 
-fn deny(reason: impl Into<String>) -> AccessVerdict {
+pub(crate) fn deny(reason: impl Into<String>) -> AccessVerdict {
     AccessVerdict {
         allowed: false,
         reason: reason.into(),
