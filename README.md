@@ -65,6 +65,21 @@ Latency panels use `_bucket` (seconds; includes `le="0.1"` and `le="0.5"`).
 Local verification: run `budget_auth` explicitly against a disposable PostgreSQL
 database with `DTF_TEST_POSTGRES`; this is not a dev scrape/Grafana receipt.
 
+Operators can run `tools/smoke_budget_metrics.py` against one isolated Rust dev
+pod (e.g. via an authorized loopback port-forward), not a load-balanced service.
+Supply the synthetic agent JWT as `CHAT_METRICS_SMOKE_JWT` through the operator's
+secure environment, not as a CLI argument:
+
+```bash
+python tools/smoke_budget_metrics.py --origin http://127.0.0.1:8090 \
+  --product <fixture-product> --role @BE --recipient @DO --confirm-fixture
+```
+
+The probe checks anonymous rejection, writes one synthetic message, and emits
+JSON with before/after histogram samples. It does not retry the write. A positive
+counter delta verifies direct exposition, not the pod's image digest, Prometheus
+ingestion or the Grafana panel. Verify those separately on the same dev target.
+
 For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
 `AuthMode=required`. Provide the HS256 signing key via `CHAT_JWT_SIGNING_KEY`
 (or `Jwt__SigningKey`), the machine bearer via `CHAT_ACCESS_CONTROL_TOKEN`
