@@ -46,9 +46,24 @@ work completed in a benchmark.
 `GET /hc` is on `127.0.0.1:8090` by default. `GET /notifications/stream?product=Chat`
 supports live delivery and `Last-Event-ID` replay. `CHAT_SSE_HEARTBEAT_MS` defaults
 to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`. The anonymous `/metrics` scrape
-exports `chat_service_info` and `chat_sse_events_sent_total` in Prometheus text
-format. The latter counts outgoing events (live or replay), not journal writes
-or heartbeats. .NET runtime, process and Npgsql-specific series are not emulated.
+exports `chat_service_info`, `chat_sse_events_sent_total`, and the Prometheus
+histogram `http_server_request_duration_seconds`. SSE counts outgoing events
+(live or replay), not journal writes or heartbeats. HTTP duration ends when
+the handler returns response headers; for SSE it measures opening the stream,
+not the time a subscriber remains connected. Only registered route templates
+are used, with no request paths, query strings, user identifiers or bodies in
+labels. .NET runtime, process and Npgsql-specific series are not emulated.
+
+For MRD-001 dev acceptance, choose a **distinct Rust scrape target** and preserve
+the deployment's `service`, `env`, `product` and `pod` labels via Prometheus;
+the application does not synthesize these deployment labels on request metrics.
+Take a pre/post scrape around an authorized synthetic `POST /messages/send`,
+then verify the Rust target and the active Grafana panel. For example, the
+panel's route/method filter matches
+`http_server_request_duration_seconds_count{http_route="messages/send",http_request_method="POST",http_response_status_code="200"}`.
+Latency panels use `_bucket` (seconds; includes `le="0.1"` and `le="0.5"`).
+Local verification: run `budget_auth` explicitly against a disposable PostgreSQL
+database with `DTF_TEST_POSTGRES`; this is not a dev scrape/Grafana receipt.
 
 For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
 `AuthMode=required`. Provide the HS256 signing key via `CHAT_JWT_SIGNING_KEY`
@@ -56,7 +71,7 @@ For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
 (or `Services__AccessControlToken`), and the upstream URL via
 `CHAT_ACCESS_CONTROL_URL` (or `Services__AccessControl`, default
 `http://127.0.0.1:8092/`). `AuthMode=optional` has the same behavior for Messages:
-only the health routes are anonymous; registration belongs to another service.
+only health and metrics routes are anonymous; registration belongs to another service.
 Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
 bypass run to compare against the original bypass benchmark.
 

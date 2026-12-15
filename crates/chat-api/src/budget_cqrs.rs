@@ -1,7 +1,7 @@
 use std::{future::Future, num::NonZeroUsize, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use axum::Router;
+use axum::{middleware, Router};
 use chat_application::{AccessVerdictClient, ChatCommands, ChatQueries, ChatQueryRepository};
 use chat_domain::{Chat, ChatAnemicModel};
 use chat_domain_services::AggregateProvider;
@@ -17,7 +17,7 @@ use tokio::net::TcpListener;
 use crate::{
     controllers,
     identity::{AuthPolicy, BudgetCqrsAuth, BudgetCqrsAuthError},
-    metrics::MessagesMetrics,
+    metrics::{observe_http, MessagesMetrics},
     notifications::NotificationService,
     AppState,
 };
@@ -172,8 +172,11 @@ async fn build_host(
         auth: AuthPolicy::Budget(security.auth),
         access_verdict: security.access,
     };
-    let router = if notifications.is_some() {
-        controllers::router(state)
+    let router = if let Some(notifications) = &notifications {
+        controllers::router(state).route_layer(middleware::from_fn_with_state(
+            notifications.metrics().clone(),
+            observe_http,
+        ))
     } else {
         controllers::command_routes(state).merge(controllers::health_routes())
     };

@@ -165,6 +165,10 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
     // Grant then revoke without issuing a new JWT. SubjectName uses verified
     // claim spelling even though the body legitimately varies only its case.
     peer.allowed.store(true, Ordering::SeqCst);
+    let metric_before = scrape(&app).await;
+    assert!(!metric_before
+        .lines()
+        .any(|line| is_http_count(line, "messages/send", "POST", "200")));
     let (status, sent) = respond(&app, send(&user, &source, "@be", &role_target, token)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(sent["success"], true);
@@ -311,6 +315,61 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
     .await;
     assert_eq!(unavailable.0, StatusCode::FORBIDDEN);
     assert_eq!(durable_subject(&command, unreachable_token).await, None);
+
+    let unknown = format!("/unmatched/{token}");
+    assert_eq!(
+        respond(&app, get_request(&unknown, None)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let metrics = scrape(&app).await;
+    assert!(metrics
+        .lines()
+        .any(|line| is_http_count(line, "messages/send", "POST", "200") && line.ends_with(" 1")));
+    assert!(metrics
+        .lines()
+        .any(|line| is_http_count(line, "messages/recent", "GET", "401")));
+    assert!(metrics.lines().any(|line| is_http_count(
+        line,
+        "messages/{id}/attachments",
+        "POST",
+        "404"
+    )));
+    for boundary in ["0.1", "0.5"] {
+        assert!(metrics.lines().any(|line| line
+            .starts_with("http_server_request_duration_seconds_bucket{")
+            && line.contains("http_route=\"messages/send\"")
+            && line.contains(&format!("le=\"{boundary}\""))));
+    }
+    for sensitive in [
+        source.as_str(),
+        token.to_string().as_str(),
+        "not-a-uuid",
+        "verified transport fixture",
+        MACHINE_TOKEN,
+    ] {
+        assert!(
+            !metrics.contains(sensitive),
+            "unexpected request data in exposition"
+        );
+    }
+}
+
+fn is_http_count(line: &str, route: &str, method: &str, status: &str) -> bool {
+    line.starts_with("http_server_request_duration_seconds_count{")
+        && line.contains(&format!("http_route=\"{route}\""))
+        && line.contains(&format!("http_request_method=\"{method}\""))
+        && line.contains(&format!("http_response_status_code=\"{status}\""))
+}
+
+async fn scrape(app: &Router) -> String {
+    let response = app
+        .clone()
+        .oneshot(get_request("/metrics", None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 #[derive(Default)]
