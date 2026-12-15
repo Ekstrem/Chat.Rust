@@ -112,6 +112,24 @@ Use the [dev acceptance matrix](https://github.com/Ekstrem/Chat/blob/af43baf2ba3
 once the server SHA and endpoint are confirmed. Keep the diagnostics-first
 deployment on HTTP until that separate verification.
 
+For a local black-box check, install `grpcio==1.76.0`, `grpcio-tools==1.76.0`
+and `protobuf==6.33.5` in an isolated Python environment. Build `chat-api` and
+run the following; the Command database is disposable, and no credentials or
+server endpoints are required:
+
+```bash
+python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/grpc-pg \
+  --command-port 56450 --read-port 56451 --query-port 56452 -- \
+  python tools/check_grpc_failclosed.py --binary target/debug/chat-api --psql /path/to/psql \
+  --out .tools/grpc-receipt
+```
+
+This compares an explicitly allowed write with policy denial, missing `allowed`,
+deadline, caller errors and server failure. It checks both RPC routes and counts
+Event Store and notification rows on PostgreSQL, while an unused HTTP control
+would grant access if a fallback accidentally happened. The JSON output is a
+local fixture receipt only, not a server compatibility declaration.
+
 Authenticated `send`/retry, attachment and read-receipt projections, Search,
 Recent, SSE live/replay, and cross-product inbox and cursor can be compared
 locally against the original .NET Messages and AccessControl with
