@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::Stream;
 use uuid::Uuid;
 
-use crate::{controllers::ApiError, identity::identity, metrics::MessagesMetrics, AppState};
+use crate::{controllers::ApiError, identity::identity, metrics::MessagesMetrics, QueryState};
 
 const DEFAULT_HEARTBEAT: Duration = Duration::from_secs(15);
 const DEFAULT_MAX_STREAMS: usize = 128;
@@ -153,7 +153,7 @@ pub(crate) struct SubscriptionQuery {
 }
 
 pub(crate) async fn stream(
-    State(state): State<AppState>,
+    State(state): State<QueryState>,
     headers: HeaderMap,
     query: Result<Query<SubscriptionQuery>, QueryRejection>,
 ) -> Response {
@@ -164,11 +164,11 @@ pub(crate) async fn stream(
 }
 
 async fn open_stream(
-    state: AppState,
+    state: QueryState,
     headers: HeaderMap,
     query: Result<Query<SubscriptionQuery>, QueryRejection>,
 ) -> Result<Response, StreamError> {
-    let identity = identity(&state, &headers).map_err(StreamError::Identity)?;
+    let identity = identity(&state.auth, &headers).map_err(StreamError::Identity)?;
     let Query(query) =
         query.map_err(|_| StreamError::BadRequest("product: невалидный параметр"))?;
     let product = query

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::http::HeaderMap;
 
-use crate::{controllers::ApiError, jwt::JwtVerifier, AppState};
+use crate::{controllers::ApiError, jwt::JwtVerifier};
 
 pub use crate::jwt::BudgetCqrsAuthError;
 
@@ -164,8 +164,8 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, Api
         .transpose()
 }
 
-pub(crate) fn identity(state: &AppState, headers: &HeaderMap) -> Result<ChatIdentity, ApiError> {
-    match &state.auth {
+pub(crate) fn identity(policy: &AuthPolicy, headers: &HeaderMap) -> Result<ChatIdentity, ApiError> {
+    match policy {
         AuthPolicy::LegacyHeaders { allow_anonymous } => {
             ChatIdentity::from_headers(headers, *allow_anonymous)
         }

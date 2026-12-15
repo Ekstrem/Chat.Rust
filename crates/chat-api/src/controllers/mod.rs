@@ -10,26 +10,48 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::AppState;
+use crate::{AppState, QueryState};
 
 pub(crate) fn router(state: AppState) -> Router {
-    let mut router = Router::new()
+    let reads = query_routes(QueryState {
+        queries: state.queries.clone(),
+        notifications: state.notifications.clone(),
+        auth: state.auth.clone(),
+        access_verdict: state.access_verdict.clone(),
+    });
+    command_routes(state).merge(reads).merge(health_routes())
+}
+
+pub(crate) fn command_routes(state: AppState) -> Router {
+    Router::new()
         .route("/messages/send", post(messages::send))
         .route("/messages/{id}/attachments", post(messages::add_attachment))
         .route("/messages/{id}/read", post(messages::read_message))
+        // Despite using GET, legacy inbox advances last_read; never mount it on a standby.
         .route("/messages/inbox", get(messages::inbox))
+        .with_state(state)
+}
+
+pub(crate) fn query_routes(state: QueryState) -> Router {
+    let mut router = Router::new()
         .route("/messages/read-cursor", get(messages::read_cursor))
         .route("/messages/recent", get(messages::recent))
         .route("/messages/search", get(messages::search))
-        .route("/messages/last-timestamp", get(messages::last_timestamp))
-        .route("/hc", get(health_check))
-        .route("/health", get(health));
+        .route("/messages/last-timestamp", get(messages::last_timestamp));
     if state.notifications.is_some() {
         router = router
             .route("/notifications/stream", get(crate::notifications::stream))
             .route("/metrics", get(crate::metrics::scrape));
     }
     router.with_state(state)
+}
+
+pub(crate) fn health_routes() -> Router {
+    liveness_route().route("/health", get(health))
+}
+
+pub(crate) fn liveness_route() -> Router {
+    Router::new().route("/hc", get(health_check))
 }
 
 async fn health_check() -> Json<&'static str> {

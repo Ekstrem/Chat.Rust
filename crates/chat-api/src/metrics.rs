@@ -9,7 +9,7 @@ use axum::{
 use chat_storage::AddressedIntegrationEvent;
 use prometheus::{IntCounter, IntGauge, Opts, Registry, TextEncoder};
 
-use crate::AppState;
+use crate::QueryState;
 
 #[derive(Clone)]
 pub(crate) struct MessagesMetrics {
@@ -56,7 +56,7 @@ impl MessagesMetrics {
     }
 }
 
-pub(crate) async fn scrape(State(state): State<AppState>) -> Response {
+pub(crate) async fn scrape(State(state): State<QueryState>) -> Response {
     let Some(notifications) = state.notifications else {
         return StatusCode::NOT_FOUND.into_response();
     };

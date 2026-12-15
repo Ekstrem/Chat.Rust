@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     controllers::ApiError,
     identity::{identity, AuthPolicy, ChatIdentity},
-    AppState,
+    AppState, QueryState,
 };
 
 #[derive(Debug, Default, Deserialize)]
@@ -82,7 +82,7 @@ pub(super) async fn send(
     headers: HeaderMap,
     payload: Result<Json<SendMessageRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Json(mut request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
         return Ok(empty_correlation_token_response());
@@ -144,7 +144,7 @@ pub(super) async fn add_attachment(
         Ok(Path(id)) => id,
         Err(error) => return invalid_message_path(&state, &headers, error),
     };
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Json(request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
         return Ok(empty_correlation_token_response());
@@ -180,7 +180,7 @@ pub(super) async fn read_message(
         Ok(Path(id)) => id,
         Err(error) => return invalid_message_path(&state, &headers, error),
     };
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Json(request) = payload.map_err(json_error)?;
     if request.correlation_token.is_nil() {
         return Ok(empty_correlation_token_response());
@@ -220,7 +220,7 @@ pub(super) async fn inbox(
     headers: HeaderMap,
     params: Result<Query<InboxParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Query(params) = params.map_err(query_error)?;
     let role = required(params.role, "role")?;
     let product = required(params.product, "product")?;
@@ -235,11 +235,11 @@ pub(super) async fn inbox(
 }
 
 pub(super) async fn read_cursor(
-    State(state): State<AppState>,
+    State(state): State<QueryState>,
     headers: HeaderMap,
     params: Result<Query<InboxParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Query(params) = params.map_err(query_error)?;
     let role = required(params.role, "role")?;
     let product = required(params.product, "product")?;
@@ -256,11 +256,11 @@ pub(super) async fn read_cursor(
 }
 
 pub(super) async fn recent(
-    State(state): State<AppState>,
+    State(state): State<QueryState>,
     headers: HeaderMap,
     params: Result<Query<RecentParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Query(params) = params.map_err(query_error)?;
     // ASP.NET query binding converts whitespace-only strings to null. Apply
     // this before authorization/defaulting so that service/LM reads stay
@@ -284,11 +284,11 @@ pub(super) async fn recent(
 }
 
 pub(super) async fn search(
-    State(state): State<AppState>,
+    State(state): State<QueryState>,
     headers: HeaderMap,
     params: Result<Query<SearchParams>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    let identity = identity(&state, &headers)?;
+    let identity = identity(&state.auth, &headers)?;
     let Query(params) = params.map_err(query_error)?;
     require_product(&state, &identity, params.product.as_deref()).await?;
     let query = SearchQuery {
@@ -308,10 +308,10 @@ pub(super) async fn search(
 }
 
 pub(super) async fn last_timestamp(
-    State(state): State<AppState>,
+    State(state): State<QueryState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    identity(&state, &headers)?;
+    identity(&state.auth, &headers)?;
     let timestamp = state
         .queries
         .last_timestamp()
@@ -329,12 +329,12 @@ fn invalid_message_path(
         return Ok(error.into_response());
     }
     // .NET applies authentication even before rejecting a constrained GUID route.
-    identity(state, headers)?;
+    identity(&state.auth, headers)?;
     Ok(StatusCode::NOT_FOUND.into_response())
 }
 
 async fn require_product(
-    state: &AppState,
+    state: &QueryState,
     identity: &ChatIdentity,
     product: Option<&str>,
 ) -> Result<(), ApiError> {

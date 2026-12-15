@@ -1,8 +1,8 @@
 use std::{env, sync::Arc, time::Duration};
 
 use chat_api::{
-    build_budget_cqrs_host, build_postgres_app, build_single_app, BudgetCqrsOptions,
-    BudgetCqrsSecurity,
+    build_budget_cqrs_host, build_cqrs_command_host, build_postgres_app, build_replica_query_host,
+    build_single_app, BudgetCqrsOptions, BudgetCqrsSecurity,
 };
 use chat_storage::HttpAccessVerdictClient;
 use dtf_crosscutting::DeploymentProfile;
@@ -22,18 +22,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allow_anonymous = optional_env("CHAT_ALLOW_ANONYMOUS")?
         .map(|value| value.parse::<bool>())
         .transpose()?;
+    if profile == DeploymentProfile::Cqrs {
+        let replica_url = optional_env("CHAT_QUERY_POSTGRES_URL")?;
+        match optional_env("CHAT_CQRS_ROLE")?.as_deref() {
+            Some("command") => {
+                if replica_url.is_some() {
+                    return Err("CQRS Command accepts no Query replica DSN".into());
+                }
+                let command = command_url.ok_or("CQRS Command requires CHAT_POSTGRES_URL")?;
+                let read = read_url.ok_or("CQRS Command requires CHAT_READ_POSTGRES_URL")?;
+                let security = budget_security(allow_anonymous)?;
+                let bypass_auth = security.is_bypass();
+                let (command_pool, read_primary) = tokio::try_join!(
+                    sqlx::PgPool::connect(&command),
+                    sqlx::PgPool::connect(&read),
+                )?;
+                let host = build_cqrs_command_host(command_pool, read_primary, security).await?;
+                let address = optional_env("CHAT_LISTEN_ADDR")?
+                    .unwrap_or_else(|| "127.0.0.1:8090".to_owned());
+                let listener = tokio::net::TcpListener::bind(&address).await?;
+                tracing::info!(%address, %profile, bypass_auth, "Messages CQRS Command listening");
+                host.serve(listener, shutdown_signal()).await?;
+            }
+            Some("query") => {
+                if command_url.is_some() || read_url.is_some() {
+                    return Err(
+                        "CQRS Query accepts no Command Store or writable Read Store DSN".into(),
+                    );
+                }
+                let replica_url =
+                    replica_url.ok_or("CQRS Query requires CHAT_QUERY_POSTGRES_URL")?;
+                let security = budget_security(allow_anonymous)?;
+                let bypass_auth = security.is_bypass();
+                let pool = sqlx::PgPool::connect(&replica_url).await?;
+                let host =
+                    build_replica_query_host(pool, notification_options()?, security).await?;
+                let address = optional_env("CHAT_LISTEN_ADDR")?
+                    .unwrap_or_else(|| "127.0.0.1:8091".to_owned());
+                let listener = tokio::net::TcpListener::bind(&address).await?;
+                tracing::info!(%address, %profile, bypass_auth, "Messages CQRS Query listening");
+                host.serve(listener, shutdown_signal()).await?;
+            }
+            _ => return Err("Cqrs requires CHAT_CQRS_ROLE=command or query".into()),
+        }
+        return Ok(());
+    }
     if profile == DeploymentProfile::BudgetCqrs {
         let command = command_url.ok_or("BudgetCqrs requires CHAT_POSTGRES_URL")?;
         let read = read_url.ok_or("BudgetCqrs requires CHAT_READ_POSTGRES_URL")?;
         let security = budget_security(allow_anonymous)?;
         let bypass_auth = security.is_bypass();
-        let mut options = BudgetCqrsOptions::default();
-        if let Some(value) = optional_env("CHAT_SSE_HEARTBEAT_MS")? {
-            options.notification_heartbeat = Duration::from_millis(value.parse()?);
-        }
-        if let Some(value) = optional_env("CHAT_SSE_MAX_STREAMS")? {
-            options.max_notification_streams = value.parse()?;
-        }
+        let options = notification_options()?;
         let (command_pool, read_pool) = tokio::try_join!(
             sqlx::PgPool::connect(&command),
             sqlx::PgPool::connect(&read),
@@ -67,6 +106,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listen_addr, allow_anonymous, "Chat Single API listening");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+fn notification_options() -> Result<BudgetCqrsOptions, Box<dyn std::error::Error>> {
+    let mut options = BudgetCqrsOptions::default();
+    if let Some(value) = optional_env("CHAT_SSE_HEARTBEAT_MS")? {
+        options.notification_heartbeat = Duration::from_millis(value.parse()?);
+    }
+    if let Some(value) = optional_env("CHAT_SSE_MAX_STREAMS")? {
+        options.max_notification_streams = value.parse()?;
+    }
+    Ok(options)
 }
 
 fn budget_security(

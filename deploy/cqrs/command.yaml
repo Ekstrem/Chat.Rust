@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: messages-command
+spec:
+  replicas: 1
+  # Startup replay runs without concurrent projection writers.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: messages-command
+  template:
+    metadata:
+      labels:
+        app: messages-command
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: messages
+          image: chat-messages:cqrs-local
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - secretRef:
+                name: messages-command-postgres
+            - secretRef:
+                name: messages-auth
+          env:
+            - name: DEPLOYMENT_PROFILE
+              value: Cqrs
+            - name: CHAT_CQRS_ROLE
+              value: command
+            - name: CHAT_LISTEN_ADDR
+              value: 0.0.0.0:8080
+            - name: AuthMode
+              value: required
+          # Allow DTF replay to finish before readiness and liveness are checked.
+          startupProbe:
+            httpGet: {path: /hc, port: http}
+            periodSeconds: 5
+            failureThreshold: 120
+          livenessProbe:
+            httpGet: {path: /hc, port: http}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: messages-command
+spec:
+  selector:
+    app: messages-command
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

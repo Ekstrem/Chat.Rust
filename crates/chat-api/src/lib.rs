@@ -6,6 +6,7 @@ mod identity;
 mod jwt;
 mod metrics;
 mod notifications;
+mod replica_query;
 #[cfg(test)]
 mod tests;
 
@@ -22,9 +23,19 @@ use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{AnemicModelRepository, EventBus, EventBusConsumer};
 
 pub use budget_cqrs::{
-    build_budget_cqrs_host, BudgetCqrsHost, BudgetCqrsOptions, BudgetCqrsSecurity,
+    build_budget_cqrs_host, build_cqrs_command_host, BudgetCqrsHost, BudgetCqrsOptions,
+    BudgetCqrsSecurity,
 };
 pub use identity::{BudgetCqrsAuth, BudgetCqrsAuthError};
+pub use replica_query::{build_replica_query_host, ReplicaQueryHost};
+
+#[derive(Clone)]
+pub(crate) struct QueryState {
+    queries: Arc<ChatQueries>,
+    notifications: Option<notifications::NotificationService>,
+    auth: identity::AuthPolicy,
+    access_verdict: Option<Arc<dyn AccessVerdictClient>>,
+}
 
 #[derive(Clone)]
 pub(crate) struct AppState {

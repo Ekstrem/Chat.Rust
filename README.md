@@ -116,6 +116,95 @@ from the benchmark setup:
 SSE reads the journal in bounded PostgreSQL pages rather than using the .NET
 channel hub. Do not mix .NET and Rust writers in the same journal.
 
+## CQRS split profile — Full Event Sourcing, no Outbox
+
+Two Messages deployments using the same binary. Command owns the PostgreSQL Full
+Event Sourcing store (`Commands.DomainEvents`, changed value objects in `jsonb`)
+and a projector writing to a **different** PostgreSQL primary. Aggregate state is
+rehydrated from the Event Store. The DTF InMemory bus dispatches to the projector
+inside Command; on restart DTF Rebuild replays committed events idempotently
+without clearing inbox cursors. There is no Outbox and no additional durable
+transport. The existing SSE journal is a derived Read Store table, not a queue
+for projecting messages. Query only accesses the Read Store via an asynchronous
+physical hot standby. Command response does not wait for projections or WAL replay.
+
+The read models are eventually consistent. If an async projection fails, the
+Command startup replay repairs it from the Event Store; the profile does not
+perform automatic periodic full replay. Run one active Command replica for this
+fixture. Startup must finish replay before exposing Command HTTP, so exclude
+startup/replay from benchmark measurement. `BudgetCqrs` retains its existing
+composition.
+
+| Endpoint | Split placement |
+|---|---|
+| `POST /messages/send`, `POST /messages/{id}/attachments`, `POST /messages/{id}/read` | Command |
+| `GET /messages/inbox` | Command only: the legacy GET advances a cursor and requires a writable Read Store. |
+| `GET /messages/recent`, `/messages/search`, `/messages/read-cursor`, `/messages/last-timestamp`, `/notifications/stream` | Query, only the standby |
+
+Set `DEPLOYMENT_PROFILE=Cqrs` on both hosts. `CHAT_CQRS_ROLE=command` accepts
+`CHAT_POSTGRES_URL` and `CHAT_READ_POSTGRES_URL`, and migrates both primaries.
+`CHAT_CQRS_ROLE=query` accepts `CHAT_QUERY_POSTGRES_URL` alone. It rejects a
+writable primary and never migrates: start it after the Read Store schema has
+replayed on the standby. JWT/AccessControl is required by default; use
+`CHAT_ALLOW_ANONYMOUS=true` only on isolated fixtures. `/hc` is liveness; Query
+`/health` returns `503` if the required Read Store is unavailable as a standby.
+
+The Kubernetes source base is `deploy/cqrs` (render with `kubectl kustomize deploy/cqrs`).
+It defines two Deployments and two internal Services; it does not provision databases
+or alter gateway routing. Replace `chat-messages:cqrs-local` in the environment overlay
+with the built image. The environment supplies three existing Secrets:
+
+- `messages-command-postgres`: `CHAT_POSTGRES_URL`, `CHAT_READ_POSTGRES_URL`.
+- `messages-query-postgres`: `CHAT_QUERY_POSTGRES_URL` only, with read-only privileges.
+- `messages-auth`: `CHAT_JWT_SIGNING_KEY`, `CHAT_ACCESS_CONTROL_URL`, `CHAT_ACCESS_CONTROL_TOKEN`.
+
+### Local PostgreSQL component acceptance
+
+```sh
+python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/cqrs-local-01 \
+  --command-port 56450 --read-port 56451 --query-port 56452 -- \
+  cargo test -p chat-api --test replica_query --locked -- --ignored --test-threads=1
+```
+
+Run as a local non-root user with `initdb`, `pg_ctl`, `pg_basebackup`, and `psql`.
+The launcher creates fresh loopback-only PG instances, injects fixture DSNs into
+its child, stops its own clusters on exit, and keeps logs/PGDATA for inspection.
+The test pauses WAL replay, writes through the Command router, asserts success
+and a primary projection while Query is stale, then resumes replay and verifies
+Query. The end-to-end runner below exercises two actual HTTP processes.
+
+### Handoff gate for `@TE`
+
+To start both HTTP processes against a fresh local topology:
+
+```sh
+cargo build --locked -p chat-api
+python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/cqrs-local-02 \
+  --command-port 56450 --read-port 56451 --query-port 56452 -- \
+  python tools/run_cqrs_fixture.py --binary target/debug/chat-api --psql /path/to/pg/bin/psql \
+  --out .tools/cqrs-process-logs
+```
+
+On Windows use `chat-api.exe` and `psql.exe`. The PostgreSQL fixture root and the
+process log directory must be new for each run. To test two already running
+loopback deployments, use the smaller smoke directly:
+
+```sh
+python tools/smoke_cqrs.py --command-url "$COMMAND_URL" --query-url "$QUERY_URL" \
+  --command-dsn "$COMMAND_DSN" --read-primary-dsn "$READ_PRIMARY_DSN" \
+  --replica-admin-dsn "$REPLICA_FIXTURE_ADMIN_DSN" --psql /path/to/psql --confirm-fixture
+```
+
+This gate verifies route isolation, JSONB Event Store, physical async WAL,
+Query lag and token retries. It must fail on an all-in-one writer. The local
+end-to-end runner also rejects a projection write, kills Command and verifies
+recovery from the Event Store on process restart before retrying HTTP.
+
+Compare steady-state send, recent and 50/50 with Budget CQRS under identical
+inputs; report HTTP acknowledgement, primary projection delay and replica
+visibility delay separately. Do not pause replay or enable tracing during a
+measured interval. No stand rollout or load test is part of this acceptance.
+
 ## HTTP API (Single profile)
 
 | Method | URI | Description |
