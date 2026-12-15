@@ -75,6 +75,28 @@ only health and metrics routes are anonymous; registration belongs to another se
 Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
 bypass run to compare against the original bypass benchmark.
 
+### Non-consuming projection check
+
+In authenticated Budget CQRS, `GET /messages/projection-check?product=Chat&role=%40DO&messageId=<uuid>`
+uses the recipient's JWT; `product` is the recipient project, not the sender
+stamp from SSE. It returns `200 {"present":true,"version":V}` for the exact
+recipient/message projection row, or `200 {"present":false}` while it is missing.
+It does not inspect the inbox watermark (`storeVersion`), return message text,
+modify read marks or advance the cursor. Legacy and consuming `/messages/inbox`
+behavior is unchanged. This first implementation does not grant service-token
+delegation: missing or invalid JWT returns `401`; a service token or a JWT for
+another role/project returns `403` before lookup. Clients must not substitute a
+consuming inbox read when the check fails or the row is absent.
+
+Source contract: [Chat notification API, ad825598](https://github.com/Ekstrem/Chat/blob/ad825598f2ecb6be6fa0a014da8e0c354d44c2dd/03-ddd/BC-Messages/07-notification-api.md#почему-в-событии-нужна-версия-гонка-уведомление-раньше-проекции).
+The `budget_auth` PostgreSQL suite explicitly delays one recipient projection,
+checks that a newer row is not a substitute, then confirms the pending message
+is still returned by the first deliberate inbox read. Run on a disposable DB:
+
+```bash
+cargo test -p chat-api --test budget_auth --locked -- --ignored --test-threads=1
+```
+
 Authenticated `send`/retry, attachment and read-receipt projections, Search,
 Recent, SSE live/replay, and cross-product inbox and cursor can be compared
 locally against the original .NET Messages and AccessControl with

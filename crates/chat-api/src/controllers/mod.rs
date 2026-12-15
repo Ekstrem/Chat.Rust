@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::{AppState, QueryState};
+use crate::{identity::AuthPolicy, AppState, QueryState};
 
 pub(crate) fn router(state: AppState) -> Router {
     let reads = query_routes(QueryState {
@@ -38,6 +38,12 @@ pub(crate) fn query_routes(state: QueryState) -> Router {
         .route("/messages/recent", get(messages::recent))
         .route("/messages/search", get(messages::search))
         .route("/messages/last-timestamp", get(messages::last_timestamp));
+    if matches!(&state.auth, AuthPolicy::Budget(_)) {
+        router = router.route(
+            "/messages/projection-check",
+            get(messages::projection_check),
+        );
+    }
     if state.notifications.is_some() {
         router = router
             .route("/notifications/stream", get(crate::notifications::stream))

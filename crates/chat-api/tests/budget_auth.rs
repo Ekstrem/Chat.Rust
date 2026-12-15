@@ -16,6 +16,7 @@ use axum::{
     Json, Router,
 };
 use chat_api::{build_budget_cqrs_host, BudgetCqrsOptions, BudgetCqrsSecurity};
+use chat_application::{AccessVerdict, AccessVerdictClient};
 use chat_storage::HttpAccessVerdictClient;
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
@@ -352,6 +353,246 @@ async fn budget_cqrs_uses_jwt_and_http_verdicts_before_durable_write() {
             "unexpected request data in exposition"
         );
     }
+}
+
+struct AllowFixture;
+
+#[async_trait::async_trait]
+impl AccessVerdictClient for AllowFixture {
+    async fn can_read(&self, _: &str, _: &str, _: &str) -> AccessVerdict {
+        panic!("a projection probe either matches the verified recipient or is denied locally")
+    }
+
+    async fn can_write(&self, _: &str, _: &str, _: &str) -> AccessVerdict {
+        AccessVerdict {
+            allowed: true,
+            reason: String::new(),
+            escalation_role: None,
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a dedicated, disposable PostgreSQL database in DTF_TEST_POSTGRES and serial execution"]
+async fn projection_probe_reads_only_the_requested_recipient_row_without_consuming_inbox() {
+    let url = std::env::var("DTF_TEST_POSTGRES").expect("set DTF_TEST_POSTGRES");
+    let pool = PgPool::connect(&url).await.unwrap();
+    let host = build_budget_cqrs_host(
+        pool.clone(),
+        pool.clone(),
+        BudgetCqrsOptions::default(),
+        BudgetCqrsSecurity::required(KEY, Arc::new(AllowFixture)).unwrap(),
+    )
+    .await
+    .unwrap();
+    let app = host.router();
+    let suffix = Uuid::new_v4().simple().to_string();
+    let source = format!("Source{suffix}");
+    let recipient = format!("Peer{suffix}");
+    let target = format!("@DO@{recipient}");
+    let author = jwt(&source, "@BE", "agent");
+    let reader = jwt(&recipient, "@DO", "agent");
+    let wrong_role = jwt(&recipient, "@TE", "agent");
+    let wrong_product = jwt(&source, "@DO", "agent");
+    let service = jwt(&recipient, "@DO", "service");
+    let lookup = |id: &str| {
+        format!("/messages/projection-check?product={recipient}&role=%40DO&messageId={id}")
+    };
+    let cursor = format!("/messages/read-cursor?role=%40DO&product={recipient}");
+    let inbox = format!("/messages/inbox?role=%40DO&product={recipient}");
+
+    // Only the delayed message hits the trigger. A newer message can commit its
+    // projection while the older message is durably stored but not visible.
+    sqlx::raw_sql(
+        r#"
+        CREATE FUNCTION "ReadModel".delay_probe_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_advisory_xact_lock(17486603);
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER delay_probe_fixture BEFORE INSERT ON "ReadModel"."inbox"
+            FOR EACH ROW WHEN (NEW."Text" = 'projection-check fixture delayed')
+            EXECUTE FUNCTION "ReadModel".delay_probe_fixture();
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(17486603)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let delayed_token = Uuid::new_v4();
+    let (status, sent) = respond(
+        &app,
+        send_with_text(
+            &author,
+            &source,
+            "@BE",
+            &target,
+            delayed_token,
+            "projection-check fixture delayed",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let delayed = sent["messageId"].as_str().unwrap();
+    let version: i64 = sqlx::query_scalar(
+        r#"SELECT ("Payload"->>'version')::bigint
+        FROM "ReadModel"."integration_events" WHERE "Payload"->>'correlationId' = $1"#,
+    )
+    .bind(delayed_token.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(version > 0);
+
+    let absent = respond(&app, get_request(&lookup(delayed), Some(&reader))).await;
+    assert_eq!(absent, (StatusCode::OK, json!({"present": false})));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (status, sent) = respond(
+        &app,
+        send_with_text(
+            &author,
+            &source,
+            "@BE",
+            &target,
+            Uuid::new_v4(),
+            "projection-check fixture newer",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let newer = sent["messageId"].as_str().unwrap();
+    let visible_newer = wait_for_probe(&app, &lookup(newer), &reader).await;
+    assert!(visible_newer["version"].as_i64().unwrap() > version);
+    assert_eq!(
+        respond(&app, get_request(&lookup(delayed), Some(&reader))).await,
+        absent
+    );
+    assert!(respond(&app, get_request(&cursor, Some(&reader))).await.1["lastReadAt"].is_null());
+
+    gate.rollback().await.unwrap();
+    assert_eq!(
+        wait_for_probe(&app, &lookup(delayed), &reader).await,
+        json!({"present": true, "version": version})
+    );
+    assert_eq!(
+        respond(
+            &app,
+            get_request(&lookup(Uuid::new_v4().to_string().as_str()), Some(&reader))
+        )
+        .await,
+        absent
+    );
+    assert_eq!(
+        respond(&app, get_request(&lookup("bad-guid"), Some(&reader)))
+            .await
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        respond(&app, get_request(&lookup(delayed), None)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let spoof = Request::get(lookup(delayed))
+        .header("x-chat-role", "@DO")
+        .header("x-chat-product", &recipient)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(respond(&app, spoof).await.0, StatusCode::UNAUTHORIZED);
+    for denied in [&wrong_role, &wrong_product, &service] {
+        let denied_present = respond(&app, get_request(&lookup(delayed), Some(denied))).await;
+        let denied_absent = respond(
+            &app,
+            get_request(&lookup(Uuid::new_v4().to_string().as_str()), Some(denied)),
+        )
+        .await;
+        assert_eq!(denied_present.0, StatusCode::FORBIDDEN);
+        assert_eq!(denied_present, denied_absent);
+    }
+    let bypass = build_budget_cqrs_host(
+        pool.clone(),
+        pool.clone(),
+        BudgetCqrsOptions::default(),
+        BudgetCqrsSecurity::bypass(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        respond(
+            &bypass.router(),
+            get_request(&lookup(delayed), Some(&reader))
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let snapshot = || async {
+        let marks: Vec<Option<i64>> = sqlx::query_scalar(
+            r#"SELECT "ReadAt" FROM "ReadModel"."inbox"
+            WHERE "Product" = $1 AND "Role" = '@DO' ORDER BY "Id""#,
+        )
+        .bind(&recipient)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let marker = respond(&app, get_request(&cursor, Some(&reader))).await.1;
+        (marks, marker)
+    };
+    let before = snapshot().await;
+    assert_eq!(before.0, [None, None]);
+    for _ in 0..3 {
+        let response = app
+            .clone()
+            .oneshot(get_request(&lookup(delayed), Some(&reader)))
+            .await
+            .unwrap();
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert_eq!(snapshot().await, before);
+    let consumed = respond(&app, get_request(&inbox, Some(&reader))).await;
+    assert_eq!(consumed.0, StatusCode::OK);
+    let messages = consumed.1["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages
+        .iter()
+        .any(|message| message["messageId"] == delayed));
+    let after_inbox = snapshot().await;
+    assert!(!after_inbox.1["lastReadAt"].is_null());
+    assert_eq!(
+        respond(&app, get_request(&lookup(delayed), Some(&reader)))
+            .await
+            .1,
+        json!({"present": true, "version": version})
+    );
+    assert_eq!(snapshot().await, after_inbox);
+    sqlx::raw_sql(
+        r#"DROP TRIGGER delay_probe_fixture ON "ReadModel"."inbox";
+        DROP FUNCTION "ReadModel".delay_probe_fixture();"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+}
+
+async fn wait_for_probe(app: &Router, path: &str, bearer: &str) -> Value {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let (status, view) = respond(app, get_request(path, Some(bearer))).await;
+            assert_eq!(status, StatusCode::OK);
+            if view["present"] == true {
+                break view;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("projected row did not become visible")
 }
 
 fn is_http_count(line: &str, route: &str, method: &str, status: &str) -> bool {

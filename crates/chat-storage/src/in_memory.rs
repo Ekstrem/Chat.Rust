@@ -290,6 +290,25 @@ impl AnemicModelRepository<Chat, ChatAnemicModel> for InMemoryChatStore {
 
 #[async_trait]
 impl ChatQueryRepository for InMemoryChatStore {
+    async fn inbox_row_version(
+        &self,
+        product: &str,
+        role: &str,
+        message_id: Uuid,
+    ) -> Result<Option<i64>, RepositoryError> {
+        let state = self.state.read().expect("store lock");
+        Ok(state
+            .inbox
+            .values()
+            .filter(|row| {
+                row.product.as_deref() == Some(product)
+                    && row.role == role
+                    && row.message_id == message_id
+            })
+            .map(|row| row.version)
+            .max())
+    }
+
     async fn inbox_page(
         &self,
         role: &str,

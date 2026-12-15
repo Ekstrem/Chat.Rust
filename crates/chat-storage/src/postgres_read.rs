@@ -365,6 +365,25 @@ impl PostgresChatReadStore {
 
 #[async_trait]
 impl ChatQueryRepository for PostgresChatReadStore {
+    async fn inbox_row_version(
+        &self,
+        product: &str,
+        role: &str,
+        message_id: Uuid,
+    ) -> Result<Option<i64>, RepositoryError> {
+        sqlx::query_scalar(
+            r#"SELECT "Version" FROM "ReadModel"."inbox"
+                WHERE "Product" = $1 AND "Role" = $2 AND "MessageId" = $3
+                ORDER BY "Version" DESC LIMIT 1"#,
+        )
+        .bind(product)
+        .bind(role)
+        .bind(message_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error("check recipient projection", error))
+    }
+
     async fn inbox_page(
         &self,
         role: &str,

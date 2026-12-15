@@ -3,9 +3,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chat_internal_contracts::{
     deterministic_id, InboxItemView, InboxRowReadModel, InboxView, LastReadReadModel,
-    MessageReadModel, MessageView, ReadCursorView, SummaryItemView, SummaryView,
+    MessageReadModel, MessageView, ProjectionCheckView, ReadCursorView, SummaryItemView,
+    SummaryView,
 };
 use dtf_seedworks::RepositoryError;
+use uuid::Uuid;
 
 /// Read-side port. No domain or Event Store access is exposed to query handlers.
 #[async_trait]
@@ -17,6 +19,14 @@ pub trait ChatQueryRepository: Send + Sync {
         product: Option<&str>,
         since: Option<i64>,
     ) -> Result<InboxPage, RepositoryError>;
+
+    /// Version of this exact recipient's inbox row, independent of the read cursor.
+    async fn inbox_row_version(
+        &self,
+        product: &str,
+        role: &str,
+        message_id: Uuid,
+    ) -> Result<Option<i64>, RepositoryError>;
 
     async fn cursor(
         &self,
@@ -64,6 +74,22 @@ pub struct ChatQueries {
 impl ChatQueries {
     pub fn new(repository: Arc<dyn ChatQueryRepository>) -> Self {
         Self { repository }
+    }
+
+    pub async fn check_projection(
+        &self,
+        product: &str,
+        role: &str,
+        message_id: Uuid,
+    ) -> Result<ProjectionCheckView, RepositoryError> {
+        let version = self
+            .repository
+            .inbox_row_version(product, role, message_id)
+            .await?;
+        Ok(ProjectionCheckView {
+            present: version.is_some(),
+            version,
+        })
     }
 
     pub async fn read_inbox(

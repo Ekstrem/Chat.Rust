@@ -5,7 +5,7 @@ use axum::{
         rejection::{JsonRejection, PathRejection, QueryRejection},
         Path, Query, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -56,6 +56,14 @@ pub(crate) struct ReadMessageRequest {
 pub(crate) struct InboxParams {
     role: Option<String>,
     product: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectionCheckParams {
+    product: Option<String>,
+    role: Option<String>,
+    message_id: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -253,6 +261,46 @@ pub(super) async fn read_cursor(
         .await
         .map_err(ApiError::internal)?;
     Ok((StatusCode::OK, Json(view)).into_response())
+}
+
+pub(super) async fn projection_check(
+    State(state): State<QueryState>,
+    headers: HeaderMap,
+    params: Result<Query<ProjectionCheckParams>, QueryRejection>,
+) -> Response {
+    let result: Result<_, ApiError> = async {
+        let identity = identity(&state.auth, &headers)?;
+        if identity.is_bypass() {
+            return Err(ApiError::bearer_unauthorized());
+        }
+        let Query(params) =
+            params.map_err(|_| ApiError::bad_request("invalid projection check query"))?;
+        let product = required(params.product, "product")?;
+        let role = required(params.role, "role")?;
+        // A service token alone does not grant access to any recipient tuple.
+        identity.require_self(&product, &role)?;
+        let message_id = required(params.message_id, "messageId")?
+            .parse::<Uuid>()
+            .ok()
+            .filter(|id| !id.is_nil())
+            .ok_or_else(|| ApiError::bad_request("messageId: expected a non-nil UUID"))?;
+        let view = state
+            .queries
+            .check_projection(&product, &role, message_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Messages projection check failed");
+                ApiError::internal("read store unavailable")
+            })?;
+        Ok(Json(view))
+    }
+    .await;
+    let mut response = result.into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        "no-store".parse().expect("static header"),
+    );
+    response
 }
 
 pub(super) async fn recent(
