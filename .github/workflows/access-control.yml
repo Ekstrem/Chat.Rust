@@ -1,0 +1,171 @@
+name: AccessControl CI
+
+on:
+  push:
+    branches: [main, mrd/rust-microservices-migration]
+    paths:
+      - services/access-control/**
+      - tools/compare_access_control.py
+      - tools/check_access_messages_e2e.py
+      - tools/with_cqrs_postgres.py
+      - tools/verify_oci_image.py
+      - docs/Discovery/AccessControl/**
+      - .github/workflows/access-control.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - services/access-control/**
+      - tools/compare_access_control.py
+      - tools/check_access_messages_e2e.py
+      - tools/with_cqrs_postgres.py
+      - tools/verify_oci_image.py
+      - docs/Discovery/AccessControl/**
+      - .github/workflows/access-control.yml
+
+concurrency:
+  group: access-control-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
+  DTF_REF: mrd/dtf-53c806b-pinned
+  DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
+  PGPASSWORD: chat_dev
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Format
+        working-directory: services/access-control
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: services/access-control
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build
+        working-directory: services/access-control
+        run: cargo build --workspace --all-targets --locked
+      - name: Tests
+        working-directory: services/access-control
+        run: cargo test --workspace --locked
+      - name: PostgreSQL persistence
+        working-directory: services/access-control
+        run: cargo test -p access-control-tests --test postgres_persistence --locked -- --ignored --test-threads=1
+      - name: PostgreSQL HTTP
+        working-directory: services/access-control
+        run: cargo test -p access-control-tests --test http_api --locked -- --ignored --test-threads=1
+      - name: PostgreSQL gRPC
+        working-directory: services/access-control
+        run: cargo test -p access-control-tests --test grpc_api --locked -- --ignored --test-threads=1
+
+  differential:
+    runs-on: ubuntu-latest
+    needs: verify
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Install PostgreSQL client tools
+        run: sudo apt-get update && sudo apt-get install --yes postgresql
+      - name: Build .NET AccessControl
+        run: dotnet build src/AccessControl.Api/AccessControl.Api.csproj --configuration Release
+      - name: Build Rust AccessControl
+        working-directory: services/access-control
+        run: cargo build -p access-control-api --locked
+      - name: Differential HTTP acceptance
+        run: >-
+          python3 tools/compare_access_control.py
+          --dotnet src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll
+          --rust services/access-control/target/debug/access-control-api
+          --pg-bin "$(pg_config --bindir)"
+          --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
+          --pg-port 5432
+          --pg-user postgres
+          --out artifacts/access-control-differential
+      - uses: actions/upload-artifact@v4
+        with:
+          name: access-control-differential
+          path: artifacts/access-control-differential
+          if-no-files-found: error
+
+  image:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ARM64 OCI archive
+        run: >-
+          docker buildx build --platform linux/arm64
+          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
+          --file services/access-control/Dockerfile
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
+          --output type=oci,dest=artifacts/access-control-arm64.oci.tar .
+      - name: Verify OCI manifest and layers
+        run: >-
+          python3 tools/verify_oci_image.py artifacts/access-control-arm64.oci.tar
+          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
+          --out artifacts/oci-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: access-control-arm64-oci
+          path: |
+            artifacts/access-control-arm64.oci.tar
+            artifacts/oci-receipt.json
+          if-no-files-found: error
