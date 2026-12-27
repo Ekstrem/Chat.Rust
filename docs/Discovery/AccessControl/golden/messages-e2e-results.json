@@ -1,0 +1,32 @@
+{
+  "scope": "real Rust Messages and Rust AccessControl on isolated PostgreSQL; not dev",
+  "sourceSha": "c120281de80dd8c47a6503e503d9c25bd35157b5",
+  "cases": {
+    "httpAllow": {
+      "send": 200,
+      "eventStoreRows": 1,
+      "journalRows": 1
+    },
+    "httpDeny": {
+      "send": 403,
+      "eventStoreRows": 0,
+      "journalRows": 0
+    },
+    "grpcAllow": {
+      "send": 200,
+      "eventStoreRows": 1,
+      "journalRows": 1
+    },
+    "grpcDeny": {
+      "send": 403,
+      "eventStoreRows": 0,
+      "journalRows": 0
+    },
+    "stopped": {
+      "send": 403,
+      "eventStoreRows": 0,
+      "journalRows": 0
+    }
+  },
+  "httpFallbackCalls": 0
+}

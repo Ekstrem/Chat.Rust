@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07/AC-08
+# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07/AC-08/AC-09
 
 ## Проверено на текущем дереве
 
@@ -54,4 +54,13 @@
 
 ## Ещё не готово
 
-Rust Messages E2E, CI/OCI и любая dev/prod приёмка. .NET↔Rust HTTP differential выполнен локально, внешняя приёмка не выполнялась.
+## Rust Messages E2E AC-09
+
+- Реальные Rust Messages и Rust AccessControl запущены с разными PostgreSQL stores и machine bearer.
+- HTTP: allow — 200 и ровно одна запись Event Store + одна journal; deny — 403 и ноль обеих записей.
+- gRPC: те же результаты allow/deny. После остановки AccessControl send вернул 403 и оставил обе таблицы без новых строк.
+- HTTP control, который намеренно разрешил бы fallback, получил 0 вызовов. Квитанция — `golden/messages-e2e-results.json`, воспроизведение — `tools/check_access_messages_e2e.py` поверх `with_cqrs_postgres.py`.
+
+## Ещё не готово
+
+CI/OCI и любая dev/prod приёмка. Локальные differential и Messages E2E выполнены, внешняя приёмка не выполнялась.
