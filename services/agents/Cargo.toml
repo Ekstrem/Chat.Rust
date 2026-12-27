@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/agents-domain",
+    "crates/agents-domain-services",
+    "crates/agents-internal-contracts",
+    "crates/agents-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Ekstrem/Chat.Rust"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+md5 = "0.8"
+dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,14 @@
+[package]
+name = "agents-domain-services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agents-domain = { path = "../agents-domain" }
+dtf-seedworks.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

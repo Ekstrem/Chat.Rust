@@ -129,7 +129,7 @@ HTTP `AccessController`:
 
 - [x] **AG-01 Baseline:** HTTP/SSE/gRPC/DTO/status/auth golden fixtures и существующие Domain/Integration tests на исходном SHA. В drift register вынести Removed/deregister codes, Guid.Empty, no-op correlation, открытые register/deregister и canvas-only auth/state transitions.
 - [x] **AG-02 Design:** пять discovery-артефактов и трассировка A5–A7/жизненного цикла к тестам; текущие register/deregister открыты безусловно, включая required, и не сверяют self-claim — это не менять молча.
-- [ ] **AG-03 Domain:** отдельные `agents-*` crates, регистрация/замена/снятие/удаление, concurrency и отсутствие события при отказе.
+- [x] **AG-03 Domain:** отдельные `agents-*` crates, регистрация/замена/снятие/удаление, concurrency и отсутствие события при отказе.
 - [ ] **AG-04 Storage:** Agent Event Store/Read Model, точная .NET Guid(MD5) byte layout, JSONB aliases, rebuild, version/correlation idempotency, command-side session reservation с unique SessionId и отдельный durable `registry_events`; не полагаться только на async MV.
 - [ ] **AG-05 HTTP:** все routes, anonymous register/deregister только в существующем режиме, self/EX/service rules, list/session-bindings privacy.
 - [ ] **AG-06 Events:** registry journal/SSE live/replay, stable GUID eventId + Sequence replay, Last-Event-ID/unknown cursor 409, heartbeat, replay↔live dedup и crash-gap recovery между domain save и registry append. Remove и subject!=target покрыть отдельными сценариями.
@@ -185,6 +185,7 @@ HTTP `AccessController`:
 - [x] AC-10 Artifact: CI run 52088412237 полностью PASS; AMD64 OCI manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1` и 20 слоёв независимо проверены. Следующий этап — Agents AG-01.
 - [x] AG-01 Baseline: .NET Domain **21/21 PASS**, Integration **12/12 PASS** через прямой runner на PostgreSQL; VSTest отдельно упал до тестов с Win32Exception(5). Полный lifecycle golden и .NET replay сохранены в `docs/Discovery/Agents/golden`.
 - [x] AG-02 Design: пять discovery-артефактов, 18 drift-пунктов и route/application/storage/test traceability готовы. Следующий этап — Domain AG-03.
+- [x] AG-03 Domain: `services/agents` содержит VO, lifecycle aggregate, DTO/Guid и storage-independent replay. **12 Rust tests PASS**, включая Rust→.NET ChangedVO golden и .NET→Rust replay. Полные gates Agents/AccessControl/Messages PASS. Следующий этап — Storage AG-04.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -192,10 +193,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AG-03** отдельный Domain workspace Agents:
+Начать **AG-04** PostgreSQL Storage Agents:
 
-1. Создать `services/agents` без смешения с Messages/AccessControl и перенести VO Root/SessionBinding/State + lifecycle operations.
-2. Добавить golden .NET round-trip, exact Guid(MD5) byte layout и no-op/rebind/Removed/correlation tests.
-3. Затем AG-04: Event Store, Read Model, reservation и durable registry_events с реальными PostgreSQL suites.
+1. Добавить Event Store repository, agents Read Model и атомарную projection с Version/CorrelationToken idempotency.
+2. Реализовать command-side session reservation с unique SessionId и release/rebind semantics; durable `registry_events` отдельно от agents Rebuild.
+3. Покрыть .NET↔Rust replay, reservation races, crash-gap и incremental==clean Rebuild реальными PostgreSQL suites.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
