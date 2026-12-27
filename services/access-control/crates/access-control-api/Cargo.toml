@@ -18,12 +18,20 @@ dtf-eventbus-inmemory.workspace = true
 dtf-seedworks.workspace = true
 jsonwebtoken = { version = "9.3", default-features = false }
 prometheus = { version = "0.14", default-features = false }
+prost = "0.13"
 serde.workspace = true
 serde_json.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
 tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.13.1", default-features = false, features = ["router", "transport", "codegen", "prost", "tls-native-roots", "tls-ring"] }
 tracing = "0.1"
 uuid.workspace = true
+
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+tonic-build = "0.13.1"
 
 [dev-dependencies]
 http-body-util = "0.1"

@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04/AC-05/AC-06
+# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07
 
 ## Проверено на текущем дереве
 
@@ -34,4 +34,13 @@
 
 ## Ещё не готово
 
-gRPC server, полный двухпроцессный .NET↔Rust HTTP parity, CI/OCI и любая dev/prod приёмка. HTTP реализован и проверен локально, внешняя приёмка не выполнялась.
+## gRPC AC-07
+
+- Добавлен Tonic `chat.access.v1.AccessVerdicts` по точному proto; Git blob `6ab8f3c64a3dde53f9f8128e136004b8502f9a9b` подтверждён.
+- Один `AccessControlServices` используется HTTP и gRPC. Machine bearer обязателен и ограничен `kind=service`; non-service/missing identity — UNAUTHENTICATED, unknown/unspecified optional enum — INVALID_ARGUMENT, storage failure — UNAVAILABLE без деталей.
+- Decoding limit 16 KiB и server timeout 10s. gRPC listener opt-in через `CHAT_ACCESS_CONTROL_GRPC_PORT`, HTTP не изменён.
+- Реальный loopback Tonic client/server test на PostgreSQL PASS: HTTP/gRPC allow/reason parity, missing/non-service identity и invalid enum.
+
+## Ещё не готово
+
+Двухпроцессный .NET↔Rust differential, Messages E2E, CI/OCI и любая dev/prod приёмка. HTTP/gRPC реализованы и проверены локально, внешняя приёмка не выполнялась.

@@ -23,4 +23,6 @@ serde_json.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 tokio.workspace = true
 tower = { version = "0.5", features = ["util"] }
+tonic = { version = "0.13.1", default-features = false, features = ["router", "transport", "codegen", "prost", "tls-native-roots", "tls-ring"] }
+tokio-stream = { version = "0.1", features = ["net"] }
 uuid.workspace = true

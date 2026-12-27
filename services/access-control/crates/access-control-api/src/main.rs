@@ -1,4 +1,4 @@
-use access_control_api::{build_postgres_app, AccessAuth};
+use access_control_api::{build_app, build_services, grpc::serve_grpc, AccessAuth};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -9,10 +9,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sqlx::PgPool::connect(&command_url),
         sqlx::PgPool::connect(&read_url)
     )?;
-    let app = build_postgres_app(command_pool, read_pool, auth).await?;
+    let services = build_services(command_pool, read_pool).await?;
+    let app = build_app(services.clone(), auth.clone())?;
     let port = std::env::var("PORT").unwrap_or_else(|_| "8092".to_owned());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
-    axum::serve(listener, app).await?;
+    if let Ok(grpc_port) = std::env::var("CHAT_ACCESS_CONTROL_GRPC_PORT") {
+        let grpc_listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{grpc_port}")).await?;
+        tokio::select! {
+            result = axum::serve(listener, app) => result?,
+            result = serve_grpc(grpc_listener, services, auth) => result?,
+        }
+    } else {
+        axum::serve(listener, app).await?;
+    }
     Ok(())
 }
 

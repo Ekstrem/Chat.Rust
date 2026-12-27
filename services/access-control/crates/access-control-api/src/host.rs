@@ -37,6 +37,14 @@ pub async fn build_postgres_app(
     read_pool: sqlx::PgPool,
     auth: AccessAuth,
 ) -> Result<Router, RepositoryError> {
+    let services = build_services(command_pool, read_pool).await?;
+    build_app(services, auth)
+}
+
+pub async fn build_services(
+    command_pool: sqlx::PgPool,
+    read_pool: sqlx::PgPool,
+) -> Result<AccessControlServices, RepositoryError> {
     let store = PostgresAccessControlStore::new(command_pool, read_pool);
     store.migrate().await?;
     let bus = Arc::new(InMemoryEventBus::<AccessControl>::new());
@@ -52,7 +60,7 @@ pub async fn build_postgres_app(
         store.repository(),
         Arc::new(store.read_store().clone()),
     );
-    build_app(services, auth)
+    Ok(services)
 }
 
 pub fn build_app(
