@@ -1,0 +1,13 @@
+[
+  {
+    "id": "c23ede52-e458-4937-abdd-3b6f9223c8d7",
+    "version": 1000,
+    "correlationToken": "1c939c84-4417-451c-bfa5-5a6ca16dfeaa",
+    "boundedContext": "IAccessControl",
+    "commandName": "GrantWriteAccess",
+    "subjectName": "@EX@Chat",
+    "changedValueObjectsJson": "[{\"key\": \"Delegations\", \"type\": \"TopicDelegationList\", \"payload\": {\"items\": []}}, {\"key\": \"Managers\", \"type\": \"AccessManagerList\", \"payload\": {\"items\": [{\"since\": 1000, \"managerRole\": \"@EX\"}, {\"since\": 1000, \"managerRole\": \"@LM\"}]}}, {\"key\": \"ReadAccess\", \"type\": \"ReadAccess\", \"payload\": {\"targets\": []}}, {\"key\": \"Root\", \"type\": \"AgentAccessRoot\", \"payload\": {\"role\": \"@BE\", \"product\": \"Chat\"}}, {\"key\": \"WriteAccess\", \"type\": \"WriteAccess\", \"payload\": {\"targets\": [{\"target\": \"@TE@Chat\", \"throttle\": null, \"expiresAt\": 5000, \"grantedAt\": 1000, \"revokedAt\": null}]}}]",
+    "result": "Success",
+    "createdAt": "2026-12-27T07:28:04.972590Z"
+  }
+]

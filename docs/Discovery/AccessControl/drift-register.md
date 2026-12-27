@@ -22,5 +22,6 @@ Baseline — фактический код `Chat@af970ae`. Колонка «пе
 | D-16 | WindowMs хранится, evaluator его не использует; count>=max | Сохранить фактический throttle semantics |
 | D-17 | .NET overflow Version имеет InvalidOperationException; Rust domain возвращает непublishable Exception | Задокументированное локальное отличие; при differential API parity не выдавать за уже согласованный контракт |
 | D-18 | .NET OrdinalIgnoreCase и Rust Unicode lowercase могут различаться на экзотических Unicode identity | Baseline role/product преимущественно ASCII; добавить отдельные Unicode parity tests до утверждения полной эквивалентности |
+| D-19 | .NET DomainEvent записывает `IAccessControl`, а Rust marker/package — `AccessControl` | Persisted alias намеренно `IAccessControl` для общего DTF Event Store и rollback; не «исправлять» строку на AccessControl |
 
 Если для строки выбран approved contract fix, он получает отдельный тест, ссылку на решение и явно помечается как несовместимое/совместимое изменение. До этого differential suite сравнивает с baseline.

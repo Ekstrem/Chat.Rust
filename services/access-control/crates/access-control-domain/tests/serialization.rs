@@ -38,7 +38,7 @@ fn topic_kind_with_numeric_serde_accepts_only_defined_numbers() {
 #[test]
 fn access_control_marker_has_stable_name_and_version() {
     let description = AccessControl::description();
-    assert_eq!(description.context_name, "AccessControl");
+    assert_eq!(description.context_name, "IAccessControl");
     assert_eq!(description.microservice_version, 1);
 }
 

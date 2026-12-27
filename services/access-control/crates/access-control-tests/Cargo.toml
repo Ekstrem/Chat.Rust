@@ -16,4 +16,6 @@ dtf-commandrepo-postgres.workspace = true
 dtf-seedworks.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
+tokio.workspace = true
 uuid.workspace = true

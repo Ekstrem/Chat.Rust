@@ -103,7 +103,7 @@ HTTP `AccessController`:
 - [x] **AC-02 Design:** создать/сверить пять discovery-артефактов AccessControl, drift register и трассировку каждого route → command/query → aggregate/read model → test. Отдельно зафиксировать numeric `TopicKind`, отсутствие `/access/audit`, фактические 400/403/404, no-op/revoke/expiry и caller-supplied now/counters.
 - [x] **AC-03 Workspace:** добавить отдельные `access-control-{domain,domain-services,internal-contracts,application,storage,api,tests}` crates в независимый workspace `services/access-control` по QG-618; не смешивать агрегат с Messages.
 - [x] **AC-04 Domain:** реализовать VO, aggregate operations, expiry/revoke/delegation/managers/throttle и все negative transitions; golden serialization fixtures и .NET replay/projection compatibility без PostgreSQL.
-- [ ] **AC-05 Storage:** PostgreSQL Event Store, обе Read Models, атомарная agent_access+audit projection, replay/Rebuild, .NET row compatibility, correlation/version idempotency и exact subject/target/topic queries. Отдельные тесты: duplicate/out-of-order и audit-only loss после частичной проекции.
+- [x] **AC-05 Storage:** PostgreSQL Event Store, обе Read Models, атомарная agent_access+audit projection, replay/Rebuild, .NET row compatibility, correlation/version idempotency и exact subject/target/topic queries. Отдельные тесты: duplicate/out-of-order и audit-only loss после частичной проекции.
 - [ ] **AC-06 HTTP:** все 11 routes, DTO/defaults/errors, numeric enum JSON, self/service/LM/EX/manager authorization, `/hc` и метрики без раскрытия субъектов; не добавлять не найденные в baseline routes.
 - [ ] **AC-07 gRPC:** Tonic server `AccessVerdicts`, проверка machine identity, optional fields, topic/counter/time semantics, non-OK для caller errors, ограниченный payload/timeout.
 - [ ] **AC-08 Parity:** двухпроцессный .NET/Rust harness на чистой PostgreSQL; одинаковые allow/deny/reason/escalation по HTTP и gRPC, delayed projection и revoke с учётом фактической асинхронности. Штатный Messages не передаёт topic/counters, поэтому delegation/throttle дополнительно проверяются прямыми доверенными verdict-запросами.
@@ -176,7 +176,8 @@ HTTP `AccessController`:
 - [x] План подготовлен к публикации отдельным Git ref.
 - [x] AC-01 Baseline выполнен и приложены фактические .NET/golden artifacts: Domain — **40/40 PASS**, существующий API Fact — **1/1 PASS** при прямом xUnit invocation. Стандартный VSTest дважды завершился до теста с `Win32Exception(5)` в `SetParentProcessExitCallback`, включая x64; это не выдаётся за `dotnet test PASS`. Полный DomainEvents golden прошёл .NET replay; команда и квитанции сохранены.
 - [x] AC-02 Design: пять discovery-артефактов, drift register, traceability и первые .NET golden fixtures находятся в `docs/Discovery/AccessControl/`.
-- [x] AC-03/AC-04: независимый workspace `services/access-control`; 49 новых tests PASS, полные Cargo gates AccessControl и regression gates Messages PASS. HTTP, PostgreSQL runtime и gRPC ещё не реализованы.
+- [x] AC-03/AC-04: независимый workspace `services/access-control`; 49 новых tests PASS, полные Cargo gates AccessControl и regression gates Messages PASS. HTTP и gRPC оставались следующими этапами.
+- [x] AC-05 Storage: PostgreSQL Event Store/Read Models/atomic projection и migrations реализованы; три explicit PG suites PASS, .NET replay Rust event PASS. Следующий этап — HTTP AC-06.
 - [ ] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -184,10 +185,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AC-05** в `services/access-control` с сохранением уже проверенных domain/projection functions:
+Начать **AC-06** в `services/access-control` поверх проверенного PostgreSQL backend:
 
-1. Добавить PostgreSQL Event Store, миграции и Read Stores `agent_access`/`delegation_audit`, используя уже проверенные VO/replay/projection mappings.
-2. Подключить durable/projection handlers с correlation/version idempotency и тестами duplicate/out-of-order/audit-only loss.
-3. Выполнить explicit suites на отдельной реальной PostgreSQL: .NET row replay, Rust write→.NET replay, concurrent commands и clean Rebuild. Только после них переходить к HTTP AC-06.
+1. Реализовать command/query application handlers и все 11 HTTP routes с исходными DTO/defaults/statuses, включая numeric TopicKind и фактические 400/403/404.
+2. Добавить JWT/self/service/LM/EX/manager authorization, `/hc` и нормализованные метрики без субъектов в labels.
+3. Прогнать standalone PostgreSQL HTTP matrix и .NET differential parity до перехода к gRPC AC-07.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

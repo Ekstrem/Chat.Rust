@@ -69,6 +69,14 @@ fn replays_full_dotnet_domain_event_sequence() {
         .into_iter()
         .map(DomainEventEntry::from)
         .collect::<Vec<_>>();
+    let states = AccessEventSerializer::rehydrate_states(
+        &entries,
+        &access_control_value_object_serializer(),
+    )
+    .unwrap();
+    assert_eq!(states.len(), 3);
+    assert_eq!(states[0].version, 1_796_700_000_000);
+    assert_eq!(states[2].version, 1_796_700_000_020);
     let model =
         AccessEventSerializer::rehydrate(&entries, &access_control_value_object_serializer())
             .unwrap()

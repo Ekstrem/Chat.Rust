@@ -17,11 +17,12 @@ pub use value_objects::*;
 
 /// Marker of the AccessControl bounded context.
 #[derive(Debug, BoundedContext)]
-#[bounded_context(name = "AccessControl", version = 1)]
+#[bounded_context(name = "IAccessControl", version = 1)]
 pub enum AccessControl {}
 
 /// Stable wire-level description of the AccessControl bounded context.
 pub const ACCESS_CONTROL_CONTEXT: BoundedContextDescription = BoundedContextDescription {
-    context_name: "AccessControl",
+    // .NET DomainEvent.ContextName is the interface name, not the package marker.
+    context_name: "IAccessControl",
     microservice_version: 1,
 };

@@ -8,9 +8,15 @@ repository.workspace = true
 
 [dependencies]
 access-control-domain = { path = "../access-control-domain" }
+access-control-domain-services = { path = "../access-control-domain-services" }
 access-control-internal-contracts = { path = "../access-control-internal-contracts" }
+async-trait.workspace = true
 dtf-commandrepo-postgres.workspace = true
+dtf-readrepo-postgres.workspace = true
 dtf-seedworks.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
+tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -18,13 +18,16 @@ license = "MIT"
 repository = "https://github.com/Ekstrem/Chat.Rust"
 
 [workspace.dependencies]
+async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 
 dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
 dtf-commandrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }
+dtf-readrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-readrepo-postgres" }
 
 [profile.release]
 lto = "thin"

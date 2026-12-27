@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04
+# AccessControl — статус AC-03/AC-04/AC-05
 
 ## Проверено на текущем дереве
 
@@ -9,6 +9,14 @@
 - Полные гейты для `services/access-control`: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, `cargo build --workspace --all-targets --locked --offline`, `cargo test --workspace --locked --offline` — PASS.
 - Те же четыре команды для корневого Messages workspace — PASS; фактических изменений его manifest/lockfile нет.
 
+## PostgreSQL AC-05
+
+- Добавлены `PostgresAccessControlStore`, DTF Full Event Store, Read Store migrations и context-owned mappings `agent_access`/`delegation_audit`.
+- Persisted context alias `IAccessControl` совпадает с фактическим .NET DomainEvent; Rust marker/package остаётся AccessControl.
+- Проекция выполняется в одной транзакции с advisory lock per aggregate и `Version >=` идемпотентностью. Duplicate/out-of-order не откатывает Read Model. Audit-only loss восстанавливается из префикса durable Event Store без изменения более новой проекции.
+- Три explicit PostgreSQL suites PASS: .NET rows rehydrate/project/Rebuild, duplicate/out-of-order + audit recovery, Rust write + stale-version conflict.
+- Обратная проверка PASS: экспортированный Rust `DomainEventEntry` прочитан штатным .NET `AccessEventSerializer` (`@BE@Chat`, version=1000, target=@TE@Chat). Файл и воспроизводимый runner сохранены в `golden/` и `tools/AccessControlDotNetRead`.
+
 ## Осознанные ограничения и отличия
 
 - `dtf-lints` в pinned DTF не имеет bin target, поэтому запуск workspace linter не заявлен. Структура проверена манифестами, отдельным workspace и Cargo gates.
@@ -17,4 +25,4 @@
 
 ## Ещё не готово
 
-PostgreSQL runtime/migrations/repositories, durable async handlers, HTTP API/auth, gRPC server, standalone real-PG parity, CI/OCI и любая dev/prod приёмка. Текущий результат — domain/application/storage mapping + golden replay, не работающий микросервис.
+HTTP API/auth, gRPC server, полный двухпроцессный .NET↔Rust HTTP parity, CI/OCI и любая dev/prod приёмка. PostgreSQL реализован и проверен локально, но работающий публичный микросервис ещё не собран.
