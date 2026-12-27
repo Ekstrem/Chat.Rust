@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07/AC-08/AC-09
+# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07/AC-08/AC-09/AC-10
 
 ## Проверено на текущем дереве
 
@@ -61,6 +61,14 @@
 - gRPC: те же результаты allow/deny. После остановки AccessControl send вернул 403 и оставил обе таблицы без новых строк.
 - HTTP control, который намеренно разрешил бы fallback, получил 0 вызовов. Квитанция — `golden/messages-e2e-results.json`, воспроизведение — `tools/check_access_messages_e2e.py` поверх `with_cqrs_postgres.py`.
 
+## CI и OCI AC-10
+
+- CI run `52088412237`: verify, .NET↔Rust differential и AMD64 OCI build — все PASS.
+- Артефакт `access-control-amd64-oci` независимо скачан и повторно проверен: manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1`, config `sha256:44cf85d906d9ca264f0441c9315aeed72a9a358c13dab893b371c09e34501adf`, layout index `sha256:28f80d0b9eb195fe43f2ba81fe326dae4258c9db03bee6649fbee80f05762773`, 20 слоёв.
+- `verify_oci_image.py` подтвердил platform `linux/amd64`, source `a1cd9c1f750a1ec1ce05f3bf6593fd2231a629ab` и DTF `53c806b236cda8874f72b644e75410f6c986dc13`.
+- HTTP differential artifact — PASS; async delegation projection учитывается bounded wait, а не случайный retry.
+- `/hc` и `/health` реализованы; default HTTP port — 8080. `chat-access` service label и существующие маршруты не изменены. `DEPLOYMENT.md` содержит env и rollback contract.
+
 ## Ещё не готово
 
-CI/OCI и любая dev/prod приёмка. Локальные differential и Messages E2E выполнены, внешняя приёмка не выполнялась.
+Agents, Board и вывод legacy. CI/OCI и любая dev/prod приёмка AccessControl выполнены локально, внешняя приёмка не выполнялась.

@@ -108,7 +108,7 @@ HTTP `AccessController`:
 - [x] **AC-07 gRPC:** Tonic server `AccessVerdicts`, проверка machine identity, optional fields, topic/counter/time semantics, non-OK для caller errors, ограниченный payload/timeout.
 - [x] **AC-08 Parity:** двухпроцессный .NET/Rust harness на чистой PostgreSQL; одинаковые allow/deny/reason/escalation по HTTP и gRPC, delayed projection и revoke с учётом фактической асинхронности. Штатный Messages не передаёт topic/counters, поэтому delegation/throttle дополнительно проверяются прямыми доверенными verdict-запросами.
 - [x] **AC-09 Messages E2E:** реальный Rust Messages + Rust AccessControl + PostgreSQL. Разрешение даёт одну запись; policy deny, caller auth errors, timeout, unavailable и missing/invalid reply не создают Event Store/journal записей и не вызывают HTTP fallback в gRPC-профиле.
-- [ ] **AC-10 Artifact:** Cargo/PG gates, CI, OCI manifest digest, runbook dev smoke и rollback; внешняя приёмка остаётся отдельным пунктом.
+- [x] **AC-10 Artifact:** Cargo/PG gates, CI, OCI manifest digest, runbook dev smoke и rollback; внешняя приёмка остаётся отдельным пунктом.
 
 ### 4.3. Критерий завершения implementation slice
 
@@ -182,17 +182,18 @@ HTTP `AccessController`:
 - [x] AC-07 gRPC: точный proto blob подтверждён, Tonic server и opt-in listener реализованы; реальный gRPC/HTTP parity test PASS, полные Cargo gates AccessControl и Messages PASS. Следующий этап — .NET differential AC-08.
 - [x] AC-08 Parity: реальные .NET/Rust процессы совпали по 22 HTTP scenarios и счётчикам БД (`8|1|2`); исправлены RFC 9110 ProblemDetails 403/404. Полные Cargo gates PASS. Следующий этап — Rust Messages E2E AC-09.
 - [x] AC-09 Messages E2E: реальные Messages/AccessControl HTTP и gRPC совпали; allow создаёт 1 Event Store + 1 journal, deny/stopped — 0 записей, HTTP fallback=0. Полные Cargo gates PASS. Следующий этап — CI/OCI AC-10.
-- [ ] AccessControl implementation завершён по AC-01…AC-10.
+- [x] AC-10 Artifact: CI run 52088412237 полностью PASS; AMD64 OCI manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1` и 20 слоёв независимо проверены. Следующий этап — Agents AG-01.
+- [x] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
 - [ ] Все внешние dev/prod приёмки и вывод legacy выполнены по отдельным полномочиям и квитанциям.
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AC-10** упаковку и проверку поставляемого артефакта:
+Начать **AG-01** baseline Agents по той же схеме:
 
-1. Добавить CI для отдельного AccessControl workspace с закреплённым DTF и явными PostgreSQL suites.
-2. Собрать OCI Linux/AMD64 с labels исходных SHA, проверить layers и manifest digest без подмены config imageID. Для новых Rust-сервисов использовать порт 8080 и оба liveness routes `/hc` и `/health`.
-3. Приложить runbook dev smoke/rollback. Внешняя dev/prod выкладка остаётся отдельной задачей и не выполняется этим этапом.
+1. Зафиксировать фактические HTTP/SSE/gRPC/DTO/status/auth и Domain baseline Agents.
+2. Подготовить пять discovery-артефакта и golden events, включая .NET Guid byte layout и session reservation.
+3. Затем AG-02: отдельный workspace `services/agents` с теми же Cargo/PG/delivery gates, портом 8080 и `/hc` + `/health`.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
