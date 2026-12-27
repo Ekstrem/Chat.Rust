@@ -42,11 +42,17 @@ discovery subagent. Rust Board отсутствует; PASS .NET не меняе
 - Stale остаётся читаемым; cursor generation conflict даёт 409.
 - Пара duplicate ID/symlink отвергается без частичной публикации.
 
+## Расхождения, найденные и исправленные differential BD-07
+
+- `NotFound()` .NET возвращает `type=https://tools.ietf.org/html/rfc9110#section-15.5.5`, `title=Not Found`, `status=404` без `detail`. Первый Rust RFC9110 variant был отклонён реальным двухпроцессным сравнением и исправлен.
+- Malformed cursor ArgumentException включает `(Parameter 'cursor')`; Rust error body приведён к точному тексту. Filter/product mismatch этого suffix не имеет.
+- Historical counts сравниваются только после ожидания нового HEAD для всех configured products: XDiary тоже получает новое поколение при commit в общем repo.
+
 ## Приоритетные риски приёмки Rust
 
 1. **Не создать неявный write/aggregate** ради шаблона CEQRS.
 2. **Не потерять stale/unbuilt различие** и fence от старого worker.
 3. **Не ослабить manifest/Git path/mode/UTF-8 проверки**.
 4. **Не присваивать bare verdict текущей сдаче** и не выводить роль вне KnownRoles.
-5. **Не выдать 15/15 .NET PASS за Rust coverage**: все 12 предложенных Rust methods Missing.
-6. **LiveSmoke только isolated opt-in**; discovery не запускал dev/prod, service или tests.
+5. **Не выдать исходные 15/15 Rust Mapped за закрытие дополнительных gaps** из test-case-parity раздела 5.
+6. **LiveSmoke только isolated opt-in**; фактический Rust LiveSmoke использует disposable Git/PostgreSQL и loopback, внешний dev/prod не запускался.

@@ -106,3 +106,7 @@ PASS**; этот subagent запуск не воспроизводил.
 Это заключение ограничено исходными .NET tests. Оно не объявляет закрытыми дополнительные
 Query/JWT, health, parser/Git, rules, migrations или poller gaps из раздела 5 и не требует
 write route, aggregate или auto-onboard.
+
+Дополнительное внешнее подтверждение поведения: реальный двухпроцессный
+`tools/compare_board.py` — **22/22 cases PASS**, DB counts `4|6|3`; receipt —
+`golden/differential-results.json`. Он не заменяет поимённую матрицу выше.

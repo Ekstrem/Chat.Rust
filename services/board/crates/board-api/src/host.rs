@@ -153,7 +153,7 @@ async fn card(
         .await
     {
         Ok(Some(result)) => Json(result).into_response(),
-        Ok(None) => problem(StatusCode::NOT_FOUND, "Not Found", "Not Found"),
+        Ok(None) => not_found(),
         Err(error) => board_error(error),
     }
 }
@@ -208,11 +208,15 @@ fn board_error(error: BoardError) -> Response {
     }
 }
 
-fn problem(status: StatusCode, title: &str, detail: &str) -> Response {
-    let mut response = (status, Json(serde_json::json!({
-        "type": format!("https://tools.ietf.org/html/rfc9110#section-15.{}", if status == StatusCode::NOT_FOUND { "5.5.4" } else { "5.5.3" }),
-        "title": title, "status": status.as_u16(), "detail": detail,
-    }))).into_response();
+fn not_found() -> Response {
+    let mut response = (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({
+            "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+            "title": "Not Found", "status": 404,
+        })),
+    )
+        .into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         header::HeaderValue::from_static("application/problem+json"),

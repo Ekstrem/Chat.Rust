@@ -27,7 +27,7 @@ pub enum BoardError {
 
 impl From<BoardCursorError> for BoardError {
     fn from(_: BoardCursorError) -> Self {
-        Self::BadRequest("Некорректный cursor".into())
+        Self::BadRequest("Некорректный cursor (Parameter 'cursor')".into())
     }
 }
 

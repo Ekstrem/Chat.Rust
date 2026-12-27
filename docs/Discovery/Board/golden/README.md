@@ -11,5 +11,6 @@
 - `indexer-results.json` — **3/3 Git+PostgreSQL suites PASS**, parser/RulesVersion golden и 3/3 storage regression.
 - `api-results.json` — **3 HTTP + 3 Git + 3 storage + 1 standalone LiveSmoke = 10/10 PASS**.
 - `concurrency-results.json` — **3 concurrency + прежние 10 = 13/13 PASS**, включая полный P02 epoch lifecycle.
+- `differential-results.json` — реальные .NET/Rust процессы: **22/22 cases PASS**, DB counts `4|6|3`.
 
 Board read-only: DomainEvents отсутствуют. Источником snapshot являются явный manifest + read-only Git HEAD; generation/epoch/rulesVersion хранятся в собственной PostgreSQL Read Store. Эти fixtures — вход будущего Rust parity, а не доказательство его готовности.

@@ -155,7 +155,7 @@ HTTP `AccessController`:
 - [x] **BD-04 Indexer:** чтение точного Git commit через `rev-parse`/`ls-tree`/`cat-file` без рабочего дерева и выполнения кода, доверенные пути/роли, parser/rulesVersion, повторный HEAD перед commit, идемпотентный poller и unavailable/stale без «пустой очереди».
 - [x] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
 - [x] **BD-06 Concurrency:** повтор одного commit, advisory/fence по RulesEpoch, старый worker не затирает новое поколение даже после успеха/ошибки, параллельный poller/restart и смена ref во время чтения. Откат правил — только с новым большим epoch.
-- [ ] **BD-07 Parity:** одинаковые Git fixtures на .NET/Rust и сравнение карточек, actions, pagination, errors и повторной проекции.
+- [x] **BD-07 Parity:** одинаковые Git fixtures на .NET/Rust и сравнение карточек, actions, pagination, errors и повторной проекции.
 - [ ] **BD-08 Artifact:** PostgreSQL/restart tests, Cargo/CI gates, OCI digest, операторские readiness/rollback правила; не подменять ими Board write API.
 
 ## 7. Вывод совмещённого `Chat.Api`
@@ -200,6 +200,7 @@ HTTP `AccessController`:
 - [x] BD-04 Indexer: read-only Git reader, strict parser, exact RulesVersion, HEAD guard и poller failure isolation реализованы. **3/3 Git+PG + 3/3 storage suites PASS**, parser/RulesVersion golden совпали. Следующий этап — HTTP API BD-05.
 - [x] BD-05 API: standalone routes/JWT/errors/config/poller реализованы. **3 HTTP + 3 Git + 3 storage + 1 LiveSmoke = 10/10 PASS**. Следующий этап — Concurrency BD-06.
 - [x] BD-06 Concurrency: BlockingGit success/failure, полный P02 epoch lifecycle, parallel same-commit/restart проверены. Общий regression **13/13 PASS**. Следующий этап — differential Parity BD-07.
+- [x] BD-07 Parity: реальные .NET/Rust процессы на одном Git fixture — **22/22 cases PASS**, DB counts `4|6|3`; исходные **15/15 cases Mapped**. Следующий этап — CI/OCI/rollback BD-08.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -208,10 +209,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **BD-07** Board Differential Parity:
+Начать **BD-08** Board Artifact и операторский rollback:
 
-1. Поднять .NET и Rust Board на одних Git fixtures и отдельных изолированных БД, сравнить DTO/cards/actions/pagination/errors.
-2. Зафиксировать допустимые dynamic поля отдельно: generation/timestamps могут различаться, commitSha/cards/rulesVersion/status/cursor semantics должны совпадать.
-3. Включить replay/rebuild/concurrency receipt и не выдавать локальный differential за dev/prod приёмку или Board-first switch.
+1. Добавить Board CI с fmt/clippy/build/tests, всеми PostgreSQL/Git suites, LiveSmoke и differential.
+2. Собрать linux/amd64 OCI на pinned Rust/DTF revisions и независимо проверить manifest/config/layers.
+3. Задокументировать BoardDb expand/restart/rollback, poller stop, сохранение поколений и запрет Board-first/dev/prod без отдельной приёмки.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

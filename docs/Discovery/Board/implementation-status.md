@@ -70,3 +70,13 @@
 
 - **3/3 concurrency PG suites PASS**; общий regression **13/13 PASS** с прежними HTTP/Git/storage/LiveSmoke.
 - Квитанция — `golden/concurrency-results.json`. Исходный Board test inventory покрыт; следующий этап — двухпроцессный .NET↔Rust differential.
+
+## Двухпроцессный Differential BD-07
+
+- `tools/compare_board.py` запускает фактические .NET `Board.Api` и Rust `board-api` на одном Git fixture, разных изолированных БД и dynamic loopback ports.
+- Сравнены anonymous/unbuilt, Chat/XDiary DTO, detail, cards/actions, exact cursor pages, tamper/filter/product mismatch, limit/status, JWT, 404, generation 409, no write/metrics.
+- Dynamic исключения зафиксированы явно: только `snapshot.publishedAt`, `snapshot.lastCheckedAt`, `traceId`. Commit SHA, generation, rulesVersion, items, total и cursor сравниваются.
+- Найденный .NET 404 contract (`section-15.5.5`, без `detail`) исправлен; malformed cursor сохраняет `(Parameter 'cursor')`.
+- После синхронизации второго snapshot для обоих products: **22/22 cases PASS**, DB counts `.NET = Rust = 4|6|3`.
+
+Квитанция — `golden/differential-results.json`. Это локальная parity, не dev/prod приёмка и не Board-first switch.
