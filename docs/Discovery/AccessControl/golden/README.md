@@ -4,6 +4,15 @@
 
 - `vo-envelope.json` — фактический JSON envelope девяти зарегистрированных VO aliases, с write/read targets, throttle и Card delegation. Во время генерации выполнен deserialize round-trip, ключи совпали.
 - `api-dto.json` — command success/failure, allow/throttle deny, DelegationView с numeric TopicKind и RightsView с null-omission правилами.
+- `domain-events.json` — полная последовательность `GrantWriteAccess → DelegateTopic → GrantReadAccess` от реального Aggregate через `AccessDomainEventEntryFactory`; .NET `AccessEventSerializer.Rehydrate` подтвердил итоговое состояние. Фактический BoundedContext — `IAccessControl`, ChangedValueObjectsJson — escaped JSON string.
 - `provenance.json` — serializer type, deterministic AgentAccess GUID, ключи round-trip и замечания по null/enum.
+- `baseline-results.json` — 40/40 Domain PASS и 1/1 существующий API Fact PASS при прямом xUnit invocation; стандартный VSTest отдельно отмечен как infrastructure error до запуска теста.
 
 Это вход для Rust tests, не доказательство совместимости самого Rust. Нужны последующие `serde_json` golden, VO round-trip, .NET event replay и обратный .NET replay после Rust write.
+
+Воспроизведение API baseline из корня Chat.Rust (путь к исходному Chat задаётся явно):
+
+```bash
+dotnet run --project tools/AccessControlBaseline/AccessControlBaseline.csproj \
+  --configuration Release -p:ChatRoot=/absolute/path/to/Chat
+```

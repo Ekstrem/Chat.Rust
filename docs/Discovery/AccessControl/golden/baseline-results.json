@@ -1,0 +1,31 @@
+{
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "domain": {
+    "command": "dotnet run --project src/AccessControl.Domain.Tests/AccessControl.Domain.Tests.csproj --configuration Release",
+    "status": "pass",
+    "passed": 40,
+    "failed": 0,
+    "skipped": 0
+  },
+  "api": {
+    "test": "AccessControl.ApiTests.ServiceTokenRightsTests.ServiceToken_CanReadRights_ViaHttpContract",
+    "standardVstest": {
+      "status": "infrastructure_error_before_test_execution",
+      "attempts": 2,
+      "error": "Win32Exception(5) in DefaultEngineInvoker.SetParentProcessExitCallback",
+      "targetPlatformX64AlsoFailed": true
+    },
+    "directXunit": {
+      "status": "pass",
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "note": "The original Fact and its assertions ran directly without VSTest parent-process callback; this is not a dotnet test PASS claim."
+    }
+  },
+  "domainEvents": {
+    "commands": ["GrantWriteAccess", "DelegateTopic", "GrantReadAccess"],
+    "dotnetReplay": "pass",
+    "boundedContext": "IAccessControl"
+  }
+}

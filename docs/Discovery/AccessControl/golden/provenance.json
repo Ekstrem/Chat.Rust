@@ -10,6 +10,12 @@
     "Root",
     "WriteAccess"
   ],
+  "domainCommandNames": [
+    "GrantWriteAccess",
+    "DelegateTopic",
+    "GrantReadAccess"
+  ],
+  "domainReplayVerified": true,
   "notes": [
     "TopicKind.Card is numeric 1",
     "Nullable RevokedAt is present in the VO envelope; null Throttle/EscalationRole are omitted from public DTOs"

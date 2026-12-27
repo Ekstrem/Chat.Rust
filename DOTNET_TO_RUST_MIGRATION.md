@@ -99,7 +99,7 @@ HTTP `AccessController`:
 
 ### 4.2. Implementation checklist
 
-- [ ] **AC-01 Baseline:** зафиксировать .NET OpenAPI/JSON/golden events и auth matrix; прогнать существующие Domain/ApiTests как baseline. У standalone AccessControl нет real-PG IntegrationTests: `Chat.IntegrationTests` используется как сценарный oracle, но не выдаётся за standalone suite.
+- [x] **AC-01 Baseline:** зафиксировать .NET OpenAPI/JSON/golden events и auth matrix; прогнать существующие Domain/ApiTests как baseline. У standalone AccessControl нет real-PG IntegrationTests: `Chat.IntegrationTests` используется как сценарный oracle, но не выдаётся за standalone suite.
 - [x] **AC-02 Design:** создать/сверить пять discovery-артефактов AccessControl, drift register и трассировку каждого route → command/query → aggregate/read model → test. Отдельно зафиксировать numeric `TopicKind`, отсутствие `/access/audit`, фактические 400/403/404, no-op/revoke/expiry и caller-supplied now/counters.
 - [ ] **AC-03 Workspace:** добавить отдельные `access-control-{domain,domain-services,internal-contracts,application,storage,api,tests}` crates с явным composition root; не смешивать агрегат с Messages.
 - [ ] **AC-04 Domain:** реализовать VO, aggregate operations, expiry/revoke/delegation/managers/throttle и все negative transitions; golden serialization fixtures.
@@ -174,7 +174,7 @@ HTTP `AccessController`:
 - [x] Подтверждено, что Chat.Rust содержит только Messages workspace.
 - [x] Выбран порядок AccessControl → Agents → Board → вывод Chat.Api.
 - [x] План подготовлен к публикации отдельным Git ref.
-- [ ] AC-01 Baseline выполнен и приложены фактические .NET/golden artifacts. Уже выполнено: `AccessControl.Domain.Tests` — **40/40 PASS** на `Chat@af970ae`. `AccessControl.ApiTests` не засчитан: VSTest `testhost` дважды завершился до выполнения тестов с `Win32Exception(5)` в `SetParentProcessExitCallback`, включая `TargetPlatform=x64`; это инфраструктурный запуск, не failed assertion.
+- [x] AC-01 Baseline выполнен и приложены фактические .NET/golden artifacts: Domain — **40/40 PASS**, существующий API Fact — **1/1 PASS** при прямом xUnit invocation. Стандартный VSTest дважды завершился до теста с `Win32Exception(5)` в `SetParentProcessExitCallback`, включая x64; это не выдаётся за `dotnet test PASS`. Полный DomainEvents golden прошёл .NET replay; команда и квитанции сохранены.
 - [x] AC-02 Design: пять discovery-артефактов, drift register, traceability и первые .NET golden fixtures находятся в `docs/Discovery/AccessControl/`.
 - [ ] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
@@ -183,10 +183,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Продолжить **AC-01**, затем открыть **AC-03**:
+Начать **AC-03/AC-04** в отдельном worktree от актуального `Chat.Rust/main` с сохранением discovery и golden inputs:
 
-1. Завершить baseline API через поддерживаемый runner/CI, не выдавая инфраструктурный сбой VSTest за тестовый результат; сохранить 40/40 Domain receipt.
-2. Дополнить уже полученные VO/DTO goldens полными DomainEvents fixtures и проверить route/DTO/auth inventory по drift register.
-3. После полного AC-01 открыть AC-03 Domain/Workspace implementation; discovery и traceability уже подготовлены в `docs/Discovery/AccessControl/`.
+1. Добавить отдельные `access-control-{domain,domain-services,internal-contracts,application,storage,api,tests}` crates без смешивания агрегата с Messages.
+2. Реализовать VO/aggregate operations и перенести 40 domain-сценариев плюс negative transitions из drift register.
+3. Добавить Rust golden round-trip для `vo-envelope.json` и replay `domain-events.json`; до зелёных тестов не переходить к PostgreSQL/HTTP.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
