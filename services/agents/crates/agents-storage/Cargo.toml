@@ -1,0 +1,22 @@
+[package]
+name = "agents-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agents-domain = { path = "../agents-domain" }
+agents-domain-services = { path = "../agents-domain-services" }
+agents-internal-contracts = { path = "../agents-internal-contracts" }
+async-trait.workspace = true
+chrono.workspace = true
+dtf-commandrepo-postgres.workspace = true
+dtf-readrepo-postgres.workspace = true
+dtf-seedworks.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true

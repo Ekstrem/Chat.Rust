@@ -54,3 +54,25 @@ pub struct SessionView {
     pub session_id: String,
     pub registered_at: i64,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRegistryEvent {
+    pub event_id: Uuid,
+    pub event_type: String,
+    pub occurred_at: i64,
+    pub version: i64,
+    pub product: String,
+    pub role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registered_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub correlation_id: Option<Uuid>,
+}
+
+impl AgentRegistryEvent {
+    pub const REGISTERED_TYPE: &'static str = "chat.agent-registered.v1";
+    pub const DEREGISTERED_TYPE: &'static str = "chat.agent-deregistered.v1";
+}

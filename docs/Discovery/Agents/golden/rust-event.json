@@ -1,0 +1,13 @@
+[
+  {
+    "id": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+    "version": 1000,
+    "correlationToken": "a8223836-c8d2-4427-8556-4bcfee8a486c",
+    "boundedContext": "IAgents",
+    "commandName": "RegisterSession",
+    "subjectName": "@BE@Chat",
+    "changedValueObjectsJson": "[{\"key\": \"Root\", \"type\": \"AgentRoot\", \"payload\": {\"role\": \"@BE\", \"product\": \"Chat\"}}, {\"key\": \"SessionBinding\", \"type\": \"SessionBinding\", \"payload\": {\"sessionId\": \"session-a\", \"registeredAt\": 1000}}, {\"key\": \"State\", \"type\": \"AgentState\", \"payload\": {\"value\": \"Bound\"}}]",
+    "result": "Success",
+    "createdAt": "2026-12-27T10:29:29.257405Z"
+  }
+]

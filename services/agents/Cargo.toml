@@ -4,6 +4,7 @@ members = [
     "crates/agents-domain",
     "crates/agents-domain-services",
     "crates/agents-internal-contracts",
+    "crates/agents-storage",
     "crates/agents-tests",
 ]
 
@@ -18,9 +19,15 @@ repository = "https://github.com/Ekstrem/Chat.Rust"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+async-trait = "0.1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 md5 = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
+dtf-commandrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }
+dtf-readrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-readrepo-postgres" }
 
 [profile.release]
 lto = "thin"
