@@ -192,6 +192,19 @@ class Differential:
             time.sleep(0.05)
         raise TimeoutError(f"Verdict did not become denied: {name}")
 
+    def wait_delegations(self, name, path, token):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            left = request(self.dotnet, "GET", path, token)
+            right = request(self.rust, "GET", path, token)
+            lval, rval = json_body(left[1]), json_body(right[1])
+            if isinstance(lval, list) and isinstance(rval, list) and lval and rval:
+                if normalize(lval) == normalize(rval):
+                    self.cases.append({"name": name, "dotnetStatus": left[0], "rustStatus": right[0], "match": True})
+                    return
+            time.sleep(0.05)
+        raise TimeoutError(f"Delegation projection did not become visible: {name}")
+
     def counts(self):
         result = {}
         for name, database in (("dotnet", self.db_dotnet), ("rust", self.db_rust)):
@@ -254,7 +267,7 @@ def main():
         diff.check("delegate-ac2-denied", "POST", "/access/delegations", diff.actor, denied)
         delegated = {**denied, "correlationToken": str(uuid.uuid4()), "topicProduct": "Chat"}
         diff.check("delegate", "POST", "/access/delegations", diff.actor, delegated)
-        diff.check("delegations", "GET", "/access/delegations?product=Chat&role=%40BE", diff.reader)
+        diff.wait_delegations("delegations-async", "/access/delegations?product=Chat&role=%40BE", diff.reader)
         diff.check("can-write-delegation", "GET", "/access/can-write?product=Chat&role=%40BE&target=%40AR%40Chat&topicKind=1&topicId=A-1&topicProduct=Chat&now=2000", diff.reader)
         revoked = {"correlationToken": str(uuid.uuid4()), "delegate": "@BE@Chat", "topicKind": 1,
                    "topicId": "A-1", "topicProduct": "Chat"}
