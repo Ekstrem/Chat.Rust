@@ -1,4 +1,4 @@
-# Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07
+# Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07/AG-08
 
 Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
 
@@ -75,3 +75,15 @@
 - Реальный Tonic loopback test PASS: HTTP/gRPC SessionView parity, коды 0/5/16/7 и disabled 404 без grpc-status.
 - 3 HTTP + 5 storage regression suites повторно PASS. Config unit проверяет Development-only и fail-closed auth.
 - Квитанция — `golden/grpc-results.json`. Это не production gRPC и не внешняя приёмка.
+
+## Resilience AG-08
+
+- Четыре concurrent retry одного correlation token создают одну durable запись; concurrent rebind после retry сходится к одной активной session и совпадающей reservation.
+- Parallel deregister/remove завершается терминальным Removed, без duplicate `(Id,Version)` и без активной reservation.
+- Restart/Rebuild сохраняет Event Store, registry и reservation consistency. Closed pool не оставляет phantom rows, повтор после восстановления создаёт ровно одну запись.
+- Сбой registry после durable save восстанавливается correlation lookup; retry/Rebuild не закрывают crash-gap автоматически.
+
+## Доказательства AG-08
+
+- 3 новых resilience PG tests PASS; полный regression — **12/12 PASS**: 3 resilience + 1 gRPC + 3 HTTP + 5 storage.
+- Квитанция — `golden/resilience-results.json`. Локальные restart/failure injection не являются dev/prod испытанием.

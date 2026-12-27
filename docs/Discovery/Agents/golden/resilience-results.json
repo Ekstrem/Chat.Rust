@@ -1,0 +1,30 @@
+{
+  "sourceBase": "a62899c46a5eabfecf208904b985997006349083",
+  "resilience": {
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      "concurrent_retries_rebind_and_terminal_remove_keep_one_consistent_state",
+      "restart_rebuild_and_closed_database_pool_recover_without_duplicate_writes",
+      "registry_failure_after_durable_save_recovers_by_correlation_without_healing_gap"
+    ]
+  },
+  "fullPostgresRegression": {
+    "resilience": 3,
+    "grpc": 1,
+    "http": 3,
+    "storage": 5,
+    "totalPassed": 12,
+    "failed": 0
+  },
+  "verified": [
+    "four concurrent identical correlation retries create one event",
+    "concurrent rebind retries converge to one active session and matching reservation",
+    "concurrent deregister/remove ends in terminal Removed without duplicate Id Version",
+    "restart and Rebuild preserve Event Store registry and reservation consistency",
+    "closed database pool fails without phantom rows and retry succeeds once",
+    "registry append failure after durable save is recovered by correlation lookup",
+    "correlation retry and Rebuild do not heal the explicit registry crash-gap"
+  ],
+  "scope": "real Axum services and isolated PostgreSQL; no dev/prod process restart or deployment"
+}

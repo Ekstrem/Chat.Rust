@@ -134,7 +134,7 @@ HTTP `AccessController`:
 - [x] **AG-05 HTTP:** все routes, anonymous register/deregister только в существующем режиме, self/EX/service rules, list/session-bindings privacy.
 - [x] **AG-06 Events:** registry journal/SSE live/replay, stable GUID eventId + Sequence replay, Last-Event-ID/unknown cursor 409, heartbeat, replay↔live dedup и crash-gap recovery между domain save и registry append. Remove и subject!=target покрыть отдельными сценариями.
 - [x] **AG-07 gRPC:** точный `agents_query_v1.proto`, auth/claims parity, dev-only listener и запрет небезопасного профиля; фактический service-product scope baseline зафиксировать до любого усиления.
-- [ ] **AG-08 Resilience:** параллельные register/deregister/remove, restart/replay, недоступность БД и отсутствие рассинхрона active session/projection.
+- [x] **AG-08 Resilience:** параллельные register/deregister/remove, restart/replay, недоступность БД и отсутствие рассинхрона active session/projection.
 - [ ] **AG-09 Artifact:** parity harness, Cargo/PG/CI gates, OCI digest, dev/rollback runbook без выкладки.
 
 ## 6. Срез 3 — Board
@@ -190,6 +190,7 @@ HTTP `AccessController`:
 - [x] AG-05 HTTP: application/provider, все текущие HTTP routes, auth/metrics/executable реализованы. **2 HTTP + 4 storage PostgreSQL suites PASS**. Следующий этап — registry SSE AG-06.
 - [x] AG-06 Events: durable hub и SSE live/replay/cursor/heartbeat реализованы; replay/live duplicate и overflow сохранены как baseline. **3 HTTP + 5 storage PG suites PASS**. Следующий этап — gRPC AG-07.
 - [x] AG-07 gRPC: точный proto и dev-only Tonic listener реализованы; реальный HTTP/gRPC parity и коды 0/5/16/7 PASS. **1 gRPC + 3 HTTP + 5 storage PG suites PASS**. Следующий этап — Resilience AG-08.
+- [x] AG-08 Resilience: concurrent lifecycle, restart/Rebuild, closed pool и registry failure recovery проверены. Полный Agents regression **12/12 PG suites PASS**. Следующий этап — parity/artifact AG-09.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -198,10 +199,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AG-08** Resilience Agents:
+Начать **AG-09** Parity и delivery Agents:
 
-1. Провести параллельные register/deregister/remove и restart/replay с проверкой active session/projection consistency.
-2. Проверить недоступность БД, correlation recovery, reservation rollback и отсутствие потерянных/двойных записей.
-3. После этого AG-09: двухпроцессный .NET↔Rust parity harness, CI/OCI AMD64 и rollback runbook без выкладки.
+1. Создать двухпроцессный .NET↔Rust harness для HTTP/SSE/gRPC statuses, lifecycle, correlation и DB counts на отдельных PostgreSQL fixtures.
+2. Добавить CI всех явных PG suites и AMD64 OCI с pinned DTF/source labels и независимо проверенным manifest digest.
+3. Приложить rollback/runbook и обновить поимённую test-case parity matrix. Dev/prod выкладка не выполняется.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
