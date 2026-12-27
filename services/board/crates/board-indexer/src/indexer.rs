@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use async_trait::async_trait;
 use board_contracts::{BoardOptions, BoardProjectOptions};
@@ -18,6 +18,23 @@ pub trait GitRead: Send + Sync {
         commit_sha: &str,
         relative_path: &str,
     ) -> Result<String, BoardIndexError>;
+}
+
+#[async_trait]
+impl<T: GitRead + ?Sized> GitRead for Arc<T> {
+    async fn read_head(&self, repo_root: &str, branch: &str) -> Result<String, BoardIndexError> {
+        (**self).read_head(repo_root, branch).await
+    }
+    async fn read_card_text(
+        &self,
+        repo_root: &str,
+        commit_sha: &str,
+        relative_path: &str,
+    ) -> Result<String, BoardIndexError> {
+        (**self)
+            .read_card_text(repo_root, commit_sha, relative_path)
+            .await
+    }
 }
 
 #[async_trait]

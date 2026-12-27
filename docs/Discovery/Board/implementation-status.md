@@ -59,3 +59,14 @@
 - **3 HTTP + 3 Git + 3 storage = 9/9 PG suites PASS**.
 - Отдельный opt-in LiveSmoke: **1/1 PASS** на настоящем `board-api` процессе, dynamic loopback, disposable Git/PostgreSQL и poller enabled.
 - Итого **10/10 PASS**; квитанция — `golden/api-results.json`. Dev/prod и Board-first не активировались.
+
+## Concurrency и RulesEpoch BD-06
+
+- BlockingGit race воспроизведён после HEAD до card read: старый success возвращает Superseded, старый failure обрабатывается mark_failure, но оба сохраняют latest SHA, generation=1, fresh и timestamps новой публикации.
+- Полный P02 lifecycle перенесён: epoch1→2, old success/failure fence, same-epoch rules conflict, epoch3 rollback с прежним rulesVersion и запрет epoch2 после rollback.
+- Parallel same-commit создаёт ровно одно поколение/карточки; новый store/indexer после restart выполняет unchanged no-op.
+
+## Доказательства BD-06
+
+- **3/3 concurrency PG suites PASS**; общий regression **13/13 PASS** с прежними HTTP/Git/storage/LiveSmoke.
+- Квитанция — `golden/concurrency-results.json`. Исходный Board test inventory покрыт; следующий этап — двухпроцессный .NET↔Rust differential.

@@ -32,7 +32,7 @@
 |---|---|---|
 | AccessControl | Domain 40/40 PASS; API Fact 1/1 PASS через прямой runner | Матрица assertions ещё не завершена |
 | Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | [Завершённая матрица](Discovery/Agents/test-case-parity.md): **33/33 covered** = 32 Mapped + 1 owner-approved .NET-only GC exclusion; Missing=Unreviewed=Unexecuted=0. 15/15 PG + 42/42 differential PASS |
-| Board | Integration **12 methods / 15 cases**, direct runner **15/15 PASS** на PostgreSQL | [Исходный inventory](Discovery/Board/test-case-parity.md) и oracles готовы; Rust Board отсутствует, все 15 cases Missing |
+| Board | Integration **12 methods / 15 cases**, direct runner **15/15 PASS** на PostgreSQL | [Завершённая исходная матрица](Discovery/Board/test-case-parity.md): **15/15 cases Mapped**, Missing=Unreviewed=Unexecuted=0. Rust **13/13 regression PASS**; differential BD-07 следующий |
 | Messages/legacy consumers | Исходные suites требуют отдельной сверки | Не завершено |
 
 Матрица пополняется на каждом implementation slice, а финальный отчёт создаётся после Board и миграции потребителей. До этого все строки считаются незавершёнными, даже если соответствующие Rust suites уже зелёные.

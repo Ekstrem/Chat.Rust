@@ -1,0 +1,28 @@
+{
+  "sourceBase": "68f7ee5d6f886025ef41c4d0fc61bbc9c2f48e25",
+  "concurrency": {
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      "superseded_build_success_or_failure_cannot_overwrite_or_mark_new_snapshot_stale",
+      "rules_epoch_fences_old_worker_rejects_equal_conflict_and_allows_explicit_rollback",
+      "parallel_same_commit_and_restart_keep_one_consistent_generation"
+    ]
+  },
+  "fullRegression": {
+    "concurrency": 3,
+    "http": 3,
+    "git": 3,
+    "storage": 3,
+    "standaloneLiveSmoke": 1,
+    "totalPassed": 13,
+    "failed": 0
+  },
+  "verified": [
+    "BlockingGitReader success and IOException variants preserve latest SHA generation freshness and timestamps",
+    "epoch 1 to 2 old worker fence equal epoch conflict and epoch 3 rollback",
+    "same epoch different rules cannot modify active generation or freshness",
+    "parallel same commit creates exactly one generation and restart is unchanged no-op"
+  ],
+  "scope": "real disposable Git and PostgreSQL; no deployed workers or dev/prod"
+}
