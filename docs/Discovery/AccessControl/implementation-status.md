@@ -69,6 +69,12 @@
 - HTTP differential artifact — PASS; async delegation projection учитывается bounded wait, а не случайный retry.
 - `/hc` и `/health` реализованы; default HTTP port — 8080. `chat-access` service label и существующие маршруты не изменены. `DEPLOYMENT.md` содержит env и rollback contract.
 
-## Ещё не готово
+## Полный перенос исходных test cases AC-TC
 
-Agents, Board и вывод legacy. CI/OCI и любая dev/prod приёмка AccessControl выполнены локально, внешняя приёмка не выполнялась.
+- Поимённая матрица включает split **33 methods / 41 cases**, legacy **32 methods / 40 cases** и итог **65 methods / 81 cases**.
+- **65/65 methods и 81/81 cases Mapped**; Missing = Unreviewed = Unexecuted = 0, exclusions = 0.
+- Split и legacy Domain baselines по 40/40 PASS, API Fact 1/1 PASS; source identity legacy подтверждена namespace normalization.
+- Добавлены same-target read/write, cross-product owner GrantRead и service Rights HTTP Fact; exact Single/count/manager/revoked assertions закрыты.
+- Фактический Rust Domain **36/36 PASS**, **2 HTTP + 1 gRPC + 3 storage = 6/6 PG PASS**, полные AccessControl и regression gates Agents/Board/Messages PASS.
+
+Квитанции: `test-case-parity.md`, `golden/test-parity-baseline.json`, `golden/test-parity-results.json`. Остаток общей цели — Messages TC-FULL и legacy consumers/external acceptance.

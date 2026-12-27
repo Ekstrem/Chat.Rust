@@ -30,7 +30,7 @@
 
 | Сервис | .NET baseline | Состояние поимённой сверки |
 |---|---|---|
-| AccessControl | Domain 40/40 PASS; API Fact 1/1 PASS через прямой runner | Матрица assertions ещё не завершена |
+| AccessControl | Split Domain 40/40; legacy Domain 40/40; API Fact 1/1 PASS | [Завершённая матрица](Discovery/AccessControl/test-case-parity.md): **65/65 methods, 81/81 cases Mapped**; Missing=Unreviewed=Unexecuted=0. Rust Domain 36/36 + 6/6 PG PASS |
 | Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | [Завершённая матрица](Discovery/Agents/test-case-parity.md): **33/33 covered** = 32 Mapped + 1 owner-approved .NET-only GC exclusion; Missing=Unreviewed=Unexecuted=0. 15/15 PG + 42/42 differential PASS |
 | Board | Integration **12 methods / 15 cases**, direct runner **15/15 PASS** на PostgreSQL | [Завершённая исходная матрица](Discovery/Board/test-case-parity.md): **15/15 cases Mapped**, Missing=Unreviewed=Unexecuted=0. Rust **13/13 regression + 22/22 differential PASS** |
 | Messages/legacy consumers | Исходные suites требуют отдельной сверки | Не завершено |

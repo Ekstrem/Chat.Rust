@@ -184,6 +184,7 @@ HTTP `AccessController`:
 - [x] AC-08 Parity: реальные .NET/Rust процессы совпали по 22 HTTP scenarios и счётчикам БД (`8|1|2`); исправлены RFC 9110 ProblemDetails 403/404. Полные Cargo gates PASS. Следующий этап — Rust Messages E2E AC-09.
 - [x] AC-09 Messages E2E: реальные Messages/AccessControl HTTP и gRPC совпали; allow создаёт 1 Event Store + 1 journal, deny/stopped — 0 записей, HTTP fallback=0. Полные Cargo gates PASS. Следующий этап — CI/OCI AC-10.
 - [x] AC-10 Artifact: CI run 52088412237 полностью PASS; AMD64 OCI manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1` и 20 слоёв независимо проверены. Следующий этап — Agents AG-01.
+- [x] AC-TC Test Case Parity: split+legacy+API **65/65 methods и 81/81 cases Mapped**, Missing/Unreviewed/Unexecuted=0, exclusions=0. Rust Domain **36/36**, PG **6/6** и полные regression gates PASS.
 - [x] AG-01 Baseline: .NET Domain **21/21 PASS**, Integration **12/12 PASS** через прямой runner на PostgreSQL; VSTest отдельно упал до тестов с Win32Exception(5). Полный lifecycle golden и .NET replay сохранены в `docs/Discovery/Agents/golden`.
 - [x] AG-02 Design: пять discovery-артефактов, 18 drift-пунктов и route/application/storage/test traceability готовы. Следующий этап — Domain AG-03.
 - [x] AG-03 Domain: `services/agents` содержит VO, lifecycle aggregate, DTO/Guid и storage-independent replay. **12 Rust tests PASS**, включая Rust→.NET ChangedVO golden и .NET→Rust replay. Полные gates Agents/AccessControl/Messages PASS. Следующий этап — Storage AG-04.
@@ -212,7 +213,7 @@ HTTP `AccessController`:
 
 Следующий этап — **legacy consumers и оставшийся TC-FULL**:
 
-1. Завершить поимённую test-case parity AccessControl и Messages, включая все исходные Fact/Theory rows и execution receipts.
+1. Завершить поимённую test-case parity Messages, включая все исходные Fact/Theory rows и execution receipts.
 2. Составить фактический consumer/route inventory Chat.Api и split storage; не объявлять legacy неиспользуемым только из-за новых сервисов.
 3. После полного TC-FULL подготовить cross-service smoke/rollback и отдельно решать прекращение трафика и вывод legacy. Board-first не включается автоматически.
 

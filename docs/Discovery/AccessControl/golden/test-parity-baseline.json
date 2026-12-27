@@ -1,0 +1,21 @@
+{
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "splitDomain": {
+    "project": "AccessControl.Domain.Tests",
+    "passed": 40,
+    "failed": 0
+  },
+  "legacyDomain": {
+    "project": "Chat.AccessControl.Domain.Tests",
+    "passed": 40,
+    "failed": 0,
+    "sourceIdentity": "identical to split after Chat.AccessControl→AccessControl namespace normalization for all four source files"
+  },
+  "api": {
+    "project": "AccessControl.ApiTests",
+    "case": "ServiceTokenRightsTests.ServiceToken_CanReadRights_ViaHttpContract",
+    "directRunnerPassed": 1,
+    "failed": 0
+  },
+  "scope": "actual .NET baseline before AccessControl TC-FULL audit; no Rust execution claim"
+}

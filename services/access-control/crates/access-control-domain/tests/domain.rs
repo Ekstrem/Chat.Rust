@@ -87,6 +87,7 @@ fn grant_write_with_lm_creates_state_event_and_default_managers() {
     let created = model(&result);
     assert_eq!(created.root.product, PRODUCT);
     assert_eq!(created.root.role, ROLE);
+    assert_eq!(created.write_access.targets.len(), 1);
     let target = created.write_access.targets.first().unwrap();
     assert_eq!(target.target, TARGET);
     assert_eq!((target.granted_at, target.expires_at), (1_000, 5_000));
@@ -161,6 +162,7 @@ fn grant_write_with_active_duplicate_preserves_expiry_and_throttle() {
     );
 
     assert_eq!(result.result(), DomainOperationResult::Success);
+    assert_eq!(model(&result).write_access.targets.len(), 1);
     let target = model(&result).write_access.targets.first().unwrap().clone();
     assert_eq!((target.granted_at, target.expires_at), (1_000, 5_000));
     assert_eq!(target.throttle, Some(old_throttle));
@@ -208,6 +210,7 @@ fn revoke_write_with_existing_target_sets_revocation_and_event() {
 
     assert_eq!(result.result(), DomainOperationResult::Success);
     let created = model(&result);
+    assert_eq!(created.write_access.targets.len(), 1);
     let target = created.write_access.targets.first().unwrap();
     assert_eq!(target.revoked_at, Some(2_000));
     assert_eq!(target.expires_at, 5_000);
@@ -252,6 +255,25 @@ fn grant_read_with_revoked_target_replaces_without_duplicate() {
         AgentAccessPolicy::active_read_targets(&created, 3_000).len(),
         1
     );
+}
+
+#[test]
+fn grant_read_with_same_target_preserves_independent_write_and_read_targets() {
+    let write = granted_write();
+    let read = next(&write).grant_read(
+        &command("GrantReadAccess", "@LM@Chat", 2_000),
+        PRODUCT,
+        ROLE,
+        TARGET,
+        5_000,
+        None,
+    );
+    assert_eq!(read.result(), DomainOperationResult::Success);
+    let model = model(&read);
+    assert_eq!(model.write_access.targets.len(), 1);
+    assert_eq!(model.write_access.targets[0].target, TARGET);
+    assert_eq!(model.read_access.targets.len(), 1);
+    assert_eq!(model.read_access.targets[0].target, TARGET);
 }
 
 #[test]
@@ -439,6 +461,21 @@ fn access_identity_with_mixed_case_preserves_original_root() {
 }
 
 #[test]
+fn cross_product_owner_can_grant_read_on_existing_aggregate() {
+    let existing = granted_write();
+    let result = next(&existing).grant_read(
+        &command("GrantReadAccess", "@EX@XDiary", 2_000),
+        PRODUCT,
+        ROLE,
+        "XDiary",
+        5_000,
+        None,
+    );
+    assert_eq!(result.result(), DomainOperationResult::Success);
+    assert_eq!(model(&result).read_access.targets[0].target, "XDiary");
+}
+
+#[test]
 fn grant_with_legacy_target_allows_other_collection_and_reissue() {
     let legacy = legacy_write_without_expiry();
     let read = Aggregate::create_instance(legacy.clone()).grant_read(
@@ -450,6 +487,7 @@ fn grant_with_legacy_target_allows_other_collection_and_reissue() {
         None,
     );
     assert_eq!(read.result(), DomainOperationResult::Success);
+    assert_eq!(model(&read).read_access.targets.len(), 1);
     assert_eq!(model(&read).read_access.targets[0].target, "@AR@XDiary");
 
     let reissued = Aggregate::create_instance(legacy).grant_write(
@@ -463,6 +501,7 @@ fn grant_with_legacy_target_allows_other_collection_and_reissue() {
     assert_eq!(reissued.result(), DomainOperationResult::Success);
     let targets = &model(&reissued).write_access.targets;
     assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].revoked_at, None);
     assert_eq!(
         (targets[0].granted_at, targets[0].expires_at),
         (2_000, 5_000)
@@ -534,6 +573,7 @@ fn delegate_topic_with_valid_input_stores_delegator_and_delegate() {
 
     assert_eq!(result.result(), DomainOperationResult::Success);
     let created = model(&result);
+    assert_eq!(created.delegations.items.len(), 1);
     let delegation = created.delegations.items.first().unwrap();
     assert_eq!(delegation.delegator, DELEGATOR);
     assert_eq!(delegation.expires_at, 5_000);
@@ -623,6 +663,7 @@ fn revoke_delegation_with_delegator_sets_actor_and_version() {
 
     assert_eq!(result.result(), DomainOperationResult::Success);
     let created = model(&result);
+    assert_eq!(created.delegations.items.len(), 1);
     let delegation = created.delegations.items.first().unwrap();
     assert_eq!(delegation.revoked_at, Some(2_000));
     assert_eq!(delegation.revoked_by.as_deref(), Some(DELEGATOR));
@@ -661,6 +702,7 @@ fn revoke_delegation_with_unauthorized_actor_rejects_ac4() {
     );
 
     assert_exception(&result, "AC4");
+    assert_eq!(model(&first).delegations.items.len(), 1);
     assert_eq!(model(&first).delegations.items[0].revoked_at, None);
     assert_eq!(before.delegations.items[0].revoked_by, None);
 }
@@ -758,6 +800,7 @@ fn set_managers_with_replacement_deduplicates_and_preserves_since() {
     );
     assert_eq!(changed.result(), DomainOperationResult::Success);
     assert_eq!(model(&changed).managers.items.len(), 1);
+    assert_eq!(model(&changed).managers.items[0].manager_role, "@PO");
 
     let replaced = next(&changed).set_managers(
         &command("SetManagers", "@EX@Chat", 3_000),

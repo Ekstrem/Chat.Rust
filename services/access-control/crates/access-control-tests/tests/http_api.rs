@@ -288,6 +288,15 @@ async fn auth_grant_revoke_retry_metrics_and_throttle_work_over_real_postgres() 
     .await;
     assert_eq!(rights.0, StatusCode::OK);
     assert_eq!(rights.1["writeTargets"][0]["throttle"]["maxPerWindow"], 2);
+    let service_reader = jwt("Chat", "@BE", "service");
+    let service_rights = get(
+        &app,
+        "/access/rights?product=Chat&role=%40BE",
+        Some(&service_reader),
+    )
+    .await;
+    assert_eq!(service_rights.0, StatusCode::OK);
+    assert_eq!(service_rights.1["product"], "Chat");
     let throttled = get(&app, "/access/can-write?product=Chat&role=%40BE&target=%40TE%40XDiary&currentWindowCount=2&now=2000", Some(&reader)).await;
     assert_eq!(throttled.1["allowed"], false);
     assert_eq!(throttled.1["escalationRole"], "@LM");
