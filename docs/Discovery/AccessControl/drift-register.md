@@ -20,5 +20,7 @@ Baseline — фактический код `Chat@af970ae`. Колонка «пе
 | D-14 | Service в HTTP CanView не ограничен subject product | Baseline matrix; gRPC machine scope фиксируется отдельно |
 | D-15 | Product read grant не открывает agent/inbox; LM читает только feed | Обязательный security oracle |
 | D-16 | WindowMs хранится, evaluator его не использует; count>=max | Сохранить фактический throttle semantics |
+| D-17 | .NET overflow Version имеет InvalidOperationException; Rust domain возвращает непublishable Exception | Задокументированное локальное отличие; при differential API parity не выдавать за уже согласованный контракт |
+| D-18 | .NET OrdinalIgnoreCase и Rust Unicode lowercase могут различаться на экзотических Unicode identity | Baseline role/product преимущественно ASCII; добавить отдельные Unicode parity tests до утверждения полной эквивалентности |
 
 Если для строки выбран approved contract fix, он получает отдельный тест, ссылку на решение и явно помечается как несовместимое/совместимое изменение. До этого differential suite сравнивает с baseline.

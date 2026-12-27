@@ -1,0 +1,14 @@
+[package]
+name = "access-control-internal-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+access-control-domain = { path = "../access-control-domain" }
+dtf-seedworks.workspace = true
+md5 = "0.8"
+serde.workspace = true
+uuid.workspace = true

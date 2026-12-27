@@ -1,0 +1,17 @@
+[package]
+name = "access-control-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+access-control-domain = { path = "../access-control-domain" }
+access-control-internal-contracts = { path = "../access-control-internal-contracts" }
+dtf-commandrepo-postgres.workspace = true
+dtf-seedworks.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

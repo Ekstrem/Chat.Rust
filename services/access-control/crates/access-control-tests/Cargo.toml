@@ -1,0 +1,19 @@
+[package]
+name = "access-control-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+access-control-domain = { path = "../access-control-domain" }
+access-control-domain-services = { path = "../access-control-domain-services" }
+access-control-internal-contracts = { path = "../access-control-internal-contracts" }
+access-control-storage = { path = "../access-control-storage" }
+chrono.workspace = true
+dtf-commandrepo-postgres.workspace = true
+dtf-seedworks.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
