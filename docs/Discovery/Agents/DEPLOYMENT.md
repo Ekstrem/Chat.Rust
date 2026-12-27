@@ -1,6 +1,6 @@
 # Agents — локальный запуск и env-контракт
 
-Текущий slice: Domain, PostgreSQL Storage, Application, HTTP и registry SSE. gRPC CurrentSession является следующим этапом и здесь не заявляется.
+Текущий slice: Domain, PostgreSQL Storage, Application, HTTP, registry SSE и dev-only gRPC CurrentSession.
 
 ## Env
 
@@ -22,5 +22,11 @@
 200 команды означает durable Event Store completion, но не мгновенную async projection. Registry append выполняется после Event Store save; crash-gap остаётся явным recovery-сценарием.
 
 `/notifications/stream?product=...` использует GUID `Last-Event-ID`. Неизвестный/malformed cursor возвращает 409 и требует resync через SessionBindings. Без cursor история не replay-ится. Hub per-process и bounded: replay/live duplicates и отсутствие cross-replica live fanout сохранены как baseline, exactly-once не обещается.
+
+## Dev-only gRPC pilot
+
+Для opt-in listener требуются `CHAT_ENVIRONMENT=Development` (или `ASPNETCORE_ENVIRONMENT`), `GrpcPilot__Enabled=true`, `AuthMode=required` и signing key. `GrpcPilot__Port=18091` по умолчанию, listener только `127.0.0.1` h2c. Небезопасный pilot не стартует. Production/disabled не создаёт endpoint; HTTP остаётся на порту 8080.
+
+`chat.agents.v1.AgentsQueryService/CurrentSession` принимает только service JWT и использует тот же Read Model query, что REST. Product claim service не сравнивается с target product — это baseline scope, не production рекомендация.
 
 Локальные тесты не являются dev/prod выкладкой. Для поставки также требуются AG-06…AG-09, OCI digest и rollback runbook.

@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package chat.agents.v1;
+option csharp_namespace = "Agents.Api.Grpc.V1";
+
+// Dev-only дополнительный binding Agents.CurrentSession; рабочий REST/SSE не меняется.
+service AgentsQueryService {
+  rpc CurrentSession (CurrentSessionRequest) returns (SessionView);
+}
+
+message CurrentSessionRequest {
+  string product = 1;
+  string role = 2;
+}
+
+message SessionView {
+  string product = 1;
+  string role = 2;
+  string session_id = 3;
+  // Unix milliseconds; int64 сравнивается без округления.
+  int64 registered_at = 4;
+}

@@ -1,4 +1,4 @@
-# Agents — статус AG-03/AG-04/AG-05/AG-06
+# Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07
 
 Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
 
@@ -62,3 +62,16 @@
 - 3 HTTP suites + 5 storage PostgreSQL suites PASS, включая фактическое чтение SSE Body frames.
 - Отдельно доказаны replay/live duplicate и отсутствие publish при idempotent retry; hub unit проверяет lag и отсутствие меж-hub доставки.
 - Квитанция — `golden/events-results.json`. gRPC и внешняя приёмка ещё не реализованы.
+
+## Dev-only gRPC AG-07
+
+- Точный `agents_query_v1.proto` скопирован без изменений; SHA-256 `d88e6990cbbba1f7e0010b8dd3eb7a61832fd7c29ac7a9bf832fda2988a31434`.
+- Tonic `AgentsQueryService/CurrentSession` использует общий application query и int64 Unix ms.
+- Отдельный localhost h2c listener включается только Development+GrpcPilot с required JWT и ключом. Небезопасный запуск fail-closed, Production/disabled endpoint отсутствует.
+- Service bearer обязателен; agent=PermissionDenied, missing/invalid=Unauthenticated, missing session=NotFound. Product match не добавляется.
+
+## Доказательства AG-07
+
+- Реальный Tonic loopback test PASS: HTTP/gRPC SessionView parity, коды 0/5/16/7 и disabled 404 без grpc-status.
+- 3 HTTP + 5 storage regression suites повторно PASS. Config unit проверяет Development-only и fail-closed auth.
+- Квитанция — `golden/grpc-results.json`. Это не production gRPC и не внешняя приёмка.

@@ -1,7 +1,12 @@
-use agents_api::{build_postgres_app, AgentsAuth};
+use agents_api::{
+    build_app, build_services,
+    grpc::{pilot_port_from_env, serve_grpc},
+    AgentsAuth,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let grpc_port = pilot_port_from_env()?;
     let command_url = std::env::var("CHAT_POSTGRES_URL")?;
     let read_url = std::env::var("CHAT_READ_POSTGRES_URL").unwrap_or_else(|_| command_url.clone());
     let auth = auth_from_env()?;
@@ -9,10 +14,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sqlx::PgPool::connect(&command_url),
         sqlx::PgPool::connect(&read_url)
     )?;
-    let app = build_postgres_app(command_pool, read_pool, auth).await?;
+    let services = build_services(command_pool, read_pool).await?;
+    let app = build_app(services.clone(), auth.clone())?;
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
-    axum::serve(listener, app).await?;
+    if let Some(grpc_port) = grpc_port {
+        let grpc_listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{grpc_port}")).await?;
+        tokio::select! {
+            result = axum::serve(listener, app) => result?,
+            result = serve_grpc(grpc_listener, services, auth) => result?,
+        }
+    } else {
+        axum::serve(listener, app).await?;
+    }
     Ok(())
 }
 
