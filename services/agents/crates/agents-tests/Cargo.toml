@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+agents-api = { path = "../agents-api" }
+agents-application = { path = "../agents-application" }
 agents-domain = { path = "../agents-domain" }
 agents-domain-services = { path = "../agents-domain-services" }
 agents-internal-contracts = { path = "../agents-internal-contracts" }
@@ -19,3 +21,7 @@ serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+axum = "0.8"
+http-body-util = "0.1"
+jsonwebtoken = { version = "9.3", default-features = false }
+tower = { version = "0.5", features = ["util"] }

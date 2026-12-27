@@ -1,4 +1,4 @@
-# Agents — статус AG-03/AG-04
+# Agents — статус AG-03/AG-04/AG-05
 
 Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
 
@@ -35,3 +35,17 @@
 - Rust event сохранён в `golden/rust-event.json`; настоящий .NET `AgentEventSerializer.Rehydrate` восстановил `IAgents Bound session-a version=1000`.
 - Unit/golden suites проверяют projection Bound/Unbound/Removed, non-bound session cleanup, registry factory subject/product rules и deterministic ids.
 - Квитанция — `golden/storage-results.json`. HTTP/SSE/gRPC и внешняя приёмка ещё не реализованы.
+
+## Application и HTTP AG-05
+
+- Добавлены durable-first AggregateProvider, commands и queries; command completion включает Event Store + registry durable handler, но не ждёт async MV.
+- Register использует ReadModel precheck + reservation, rollback на domain/infrastructure failure и correlation recovery. Deregister/Remove release reservation только после success.
+- Реализованы register/deregister/remove, resolve/current-session/list/session-bindings, `/hc`, `/health`, `/metrics` и `agents-api` executable с портом 8080.
+- JWT auth соответствует фактической route matrix; register/deregister остаются открытыми даже при invalid bearer.
+- `DEPLOYMENT.md` фиксирует env, health, privacy и async consistency. SSE и gRPC пока отсутствуют намеренно.
+
+## Доказательства AG-05
+
+- 2 standalone PostgreSQL HTTP suites PASS; 4 storage suites повторно PASS после подключения durable registry append.
+- Проверены retry/no-op token, concurrent session race, open commands, service product scopes, EX/bypass rules, Remove без registry event и chat-agents metrics.
+- Квитанция — `golden/http-results.json`. Это не dev/prod приёмка.

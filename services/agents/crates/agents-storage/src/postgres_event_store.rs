@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use agents_domain::{AgentAnemicModel, Agents};
+use agents_domain::{AgentAnemicModel, Agents, SessionBinding};
 use agents_domain_services::agents_value_object_serializer;
 use async_trait::async_trait;
 use dtf_commandrepo_postgres::{
@@ -13,8 +13,9 @@ use dtf_seedworks::{
 };
 
 use crate::{
-    AgentEventSerializer, AgentSessionReservationStore, PostgresAgentEventHandler,
-    PostgresAgentProjectionWriter, PostgresAgentsReadStore, RegistryEventLog,
+    AgentEventSerializer, AgentRegistryFactory, AgentSessionReservationStore,
+    PostgresAgentEventHandler, PostgresAgentProjectionWriter, PostgresAgentsReadStore,
+    RegistryEventLog,
 };
 
 pub struct AgentEventStreamRehydrator {
@@ -39,11 +40,78 @@ impl EventStreamRehydrator<Agents, AgentAnemicModel> for AgentEventStreamRehydra
 
 pub struct PostgresAgentEventStoreHandler {
     store: PostgresEventStore<Agents>,
+    serializer: JsonEnvelopeValueObjectSerializer,
+    registry: RegistryEventLog,
 }
 
 impl PostgresAgentEventStoreHandler {
-    pub fn new(store: PostgresEventStore<Agents>) -> Self {
-        Self { store }
+    pub fn new(
+        store: PostgresEventStore<Agents>,
+        serializer: JsonEnvelopeValueObjectSerializer,
+        registry: RegistryEventLog,
+    ) -> Self {
+        Self {
+            store,
+            serializer,
+            registry,
+        }
+    }
+
+    async fn append_registry(
+        &self,
+        event: &DomainEventData<Agents>,
+    ) -> Result<(), EventHandlerError> {
+        let entry = DomainEventEntry::from_event(event, &self.serializer)
+            .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+        let registry_event = if event.command.command_name == "RegisterSession"
+            && event.changed_value_objects.contains_key("SessionBinding")
+        {
+            let mut product = None;
+            if !event.changed_value_objects.contains_key("Root") {
+                if let Some(binding) = event
+                    .changed_value_objects
+                    .get("SessionBinding")
+                    .and_then(|value| value.downcast_ref::<SessionBinding>())
+                {
+                    product = self
+                        .registry
+                        .find_product_by_reserved_session(
+                            &event.command.subject_name,
+                            &binding.session_id,
+                        )
+                        .await
+                        .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+                }
+                if product.is_none() {
+                    product = self
+                        .registry
+                        .find_product_by_agent_id(event.id)
+                        .await
+                        .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+                }
+            }
+            AgentRegistryFactory::from_entry(&entry, &self.serializer, product.as_deref())
+                .map_err(|error| EventHandlerError::Failure(error.to_string()))?
+        } else if event.command.command_name == "DeregisterSession" {
+            let product = self
+                .registry
+                .find_product_by_agent_id(event.id)
+                .await
+                .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+            product
+                .as_deref()
+                .filter(|product| !product.trim().is_empty())
+                .and_then(|product| AgentRegistryFactory::from_deregister(&entry, product))
+        } else {
+            None
+        };
+        if let Some(registry_event) = registry_event {
+            self.registry
+                .append(&registry_event)
+                .await
+                .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+        }
+        Ok(())
     }
 }
 
@@ -56,7 +124,8 @@ impl AsyncDomainEventHandler<Agents> for PostgresAgentEventStoreHandler {
         self.store
             .save(&event)
             .await
-            .map_err(|error| EventHandlerError::Failure(error.to_string()))
+            .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+        self.append_registry(&event).await
     }
 }
 
@@ -102,7 +171,11 @@ impl PostgresAgentsStore {
     }
 
     pub fn durable_handler(&self) -> PostgresAgentEventStoreHandler {
-        PostgresAgentEventStoreHandler::new(self.event_store.clone())
+        PostgresAgentEventStoreHandler::new(
+            self.event_store.clone(),
+            self.serializer.clone(),
+            self.registry(),
+        )
     }
 
     pub fn projection_writer(&self) -> PostgresAgentProjectionWriter {

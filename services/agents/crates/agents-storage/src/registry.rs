@@ -171,6 +171,33 @@ impl RegistryEventLog {
             .await
             .map_err(|error| map_sqlx_error("count Agent registry events", error))
     }
+
+    pub async fn find_product_by_reserved_session(
+        &self,
+        role: &str,
+        session_id: &str,
+    ) -> Result<Option<String>, RepositoryError> {
+        sqlx::query_scalar(
+            r#"SELECT "Product" FROM "ReadModel"."agent_session_reservations"
+               WHERE "Role" = $1 AND "SessionId" = $2"#,
+        )
+        .bind(role)
+        .bind(session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error("find Agent product by reserved session", error))
+    }
+
+    pub async fn find_product_by_agent_id(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<String>, RepositoryError> {
+        sqlx::query_scalar(r#"SELECT "Product" FROM "ReadModel"."agents" WHERE "Id" = $1"#)
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| map_sqlx_error("find Agent product by id", error))
+    }
 }
 
 #[cfg(test)]

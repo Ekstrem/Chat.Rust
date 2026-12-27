@@ -1,0 +1,26 @@
+{
+  "sourceBase": "47b201cff81bf599037c850683858bddece266f9",
+  "http": {
+    "suite": "cargo test -p agents-tests --test http_api --locked --offline -- --ignored --test-threads=1",
+    "passed": 2,
+    "failed": 0,
+    "cases": [
+      "register_query_auth_retry_noop_metrics_and_remove_work_over_real_postgres",
+      "deregister_reservation_concurrency_and_bypass_rules_match_baseline"
+    ]
+  },
+  "storageRegression": {
+    "passed": 4,
+    "failed": 0
+  },
+  "verified": [
+    "anonymous and invalid-bearer register remains open in required mode",
+    "correlation retry and no-op token is not durable",
+    "service/LM/EX/agent/bypass route matrix",
+    "exact service product for session-bindings",
+    "concurrent session reservation conflict",
+    "Remove does not append registry event",
+    "hc health metrics and chat-agents service label"
+  ],
+  "scope": "in-process Axum with real isolated PostgreSQL; not dev/prod acceptance"
+}

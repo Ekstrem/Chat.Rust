@@ -3,8 +3,10 @@ resolver = "2"
 members = [
     "crates/agents-domain",
     "crates/agents-domain-services",
+    "crates/agents-application",
     "crates/agents-internal-contracts",
     "crates/agents-storage",
+    "crates/agents-api",
     "crates/agents-tests",
 ]
 
@@ -28,6 +30,7 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
 dtf-commandrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }
 dtf-readrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-readrepo-postgres" }
+dtf-eventbus-inmemory = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-eventbus-inmemory" }
 
 [profile.release]
 lto = "thin"

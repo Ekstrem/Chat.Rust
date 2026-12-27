@@ -1,0 +1,44 @@
+use agents_api::{build_postgres_app, AgentsAuth};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let command_url = std::env::var("CHAT_POSTGRES_URL")?;
+    let read_url = std::env::var("CHAT_READ_POSTGRES_URL").unwrap_or_else(|_| command_url.clone());
+    let auth = auth_from_env()?;
+    let (command_pool, read_pool) = tokio::try_join!(
+        sqlx::PgPool::connect(&command_url),
+        sqlx::PgPool::connect(&read_url)
+    )?;
+    let app = build_postgres_app(command_pool, read_pool, auth).await?;
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn auth_from_env() -> Result<AgentsAuth, Box<dyn std::error::Error>> {
+    let mode = std::env::var("AuthMode")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let key = std::env::var("CHAT_JWT_SIGNING_KEY")
+        .or_else(|_| std::env::var("Jwt__SigningKey"))
+        .unwrap_or_default();
+    match mode.as_str() {
+        "required" => Ok(AgentsAuth::required(&key)?),
+        "optional" => Ok(AgentsAuth::optional(&key)?),
+        "bypass" => Ok(AgentsAuth::Bypass),
+        _ if !key.trim().is_empty() => Ok(AgentsAuth::required(&key)?),
+        _ if std::env::var("CHAT_ALLOW_ANONYMOUS")
+            .is_ok_and(|value| value.eq_ignore_ascii_case("true"))
+            || matches!(
+                std::env::var("CHAT_ENVIRONMENT").as_deref(),
+                Ok("Development" | "Testing")
+            ) =>
+        {
+            Ok(AgentsAuth::Bypass)
+        }
+        _ => {
+            Err("AuthMode=required needs CHAT_JWT_SIGNING_KEY with at least 32 UTF-8 bytes".into())
+        }
+    }
+}
