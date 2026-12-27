@@ -1,6 +1,7 @@
 //! Agents event mapping, reservations, registry journal and PostgreSQL projection.
 
 mod event_serializer;
+mod hub;
 mod postgres_event_store;
 mod postgres_projection;
 mod postgres_read;
@@ -9,6 +10,7 @@ mod registry;
 mod reservation;
 
 pub use event_serializer::AgentEventSerializer;
+pub use hub::RegistryEventHub;
 pub use postgres_event_store::{
     AgentEventStreamRehydrator, PostgresAgentEventStoreHandler, PostgresAgentsStore,
 };

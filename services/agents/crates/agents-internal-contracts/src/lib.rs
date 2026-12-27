@@ -64,11 +64,8 @@ pub struct AgentRegistryEvent {
     pub version: i64,
     pub product: String,
     pub role: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub registered_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub correlation_id: Option<Uuid>,
 }
 

@@ -12,6 +12,7 @@ agents-domain = { path = "../agents-domain" }
 agents-domain-services = { path = "../agents-domain-services" }
 agents-internal-contracts = { path = "../agents-internal-contracts" }
 agents-storage = { path = "../agents-storage" }
+async-stream = "0.3"
 axum = "0.8"
 dtf-seedworks.workspace = true
 jsonwebtoken = { version = "9.3", default-features = false }

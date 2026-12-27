@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use agents_domain::Agents;
 use agents_domain_services::AggregateProvider;
-use agents_storage::PostgresAgentsStore;
+use agents_storage::{PostgresAgentsStore, RegistryEventHub, RegistryEventLog};
 use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{EventBusConsumer, RepositoryError};
 
@@ -20,6 +20,8 @@ use dtf_seedworks::{EventBusConsumer, RepositoryError};
 pub struct AgentServices {
     pub commands: AgentCommands,
     pub queries: AgentQueries,
+    pub registry: RegistryEventLog,
+    pub registry_hub: RegistryEventHub,
 }
 
 impl AgentServices {
@@ -41,6 +43,13 @@ impl AgentServices {
             store.read_store().clone(),
         );
         let queries = AgentQueries::new(store.read_store().clone());
-        Ok(Self { commands, queries })
+        let registry = store.registry();
+        let registry_hub = store.registry_hub();
+        Ok(Self {
+            commands,
+            queries,
+            registry,
+            registry_hub,
+        })
     }
 }

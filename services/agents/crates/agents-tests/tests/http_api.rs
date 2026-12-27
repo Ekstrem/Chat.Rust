@@ -130,6 +130,46 @@ async fn event_count(pool: &PgPool) -> i64 {
         .unwrap()
 }
 
+async fn stream_response(
+    app: &Router,
+    token: Option<&str>,
+    cursor: Option<&str>,
+) -> axum::response::Response {
+    let mut request = request("GET", "/notifications/stream?product=Chat", token, None);
+    if let Some(cursor) = cursor {
+        request
+            .headers_mut()
+            .insert("last-event-id", cursor.parse().unwrap());
+    }
+    app.clone().oneshot(request).await.unwrap()
+}
+
+async fn next_frame(body: &mut Body) -> String {
+    let packet = tokio::time::timeout(Duration::from_secs(3), body.frame())
+        .await
+        .expect("SSE frame timeout")
+        .expect("SSE stream closed")
+        .unwrap()
+        .into_data()
+        .unwrap();
+    String::from_utf8(packet.to_vec()).unwrap()
+}
+
+fn frame_payload(frame: &str) -> (String, Value) {
+    let id = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("id: "))
+        .unwrap()
+        .to_owned();
+    let data = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    let payload: Value = serde_json::from_str(data).unwrap();
+    assert_eq!(payload["eventId"], id);
+    (id, payload)
+}
+
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn register_query_auth_retry_noop_metrics_and_remove_work_over_real_postgres() {
@@ -420,4 +460,137 @@ async fn deregister_reservation_concurrency_and_bypass_rules_match_baseline() {
         .0,
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn registry_stream_live_replay_cursor_heartbeat_and_remove_match_baseline() {
+    let (app, pool) = app(AgentsAuth::required(KEY).unwrap()).await;
+    let service = jwt("Chat", "@Messages", "service");
+    let owner = jwt("Chat", "@EX", "agent");
+    assert_eq!(
+        get(&app, "/notifications/stream?product=Chat", None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get(&app, "/notifications/stream", None).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    let other_agent = jwt("XDiary", "@BE", "agent");
+    assert_eq!(
+        get(
+            &app,
+            "/notifications/stream?product=Chat",
+            Some(&other_agent)
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+
+    let live = stream_response(&app, Some(&service), None).await;
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(
+        live.headers()[header::CONTENT_TYPE],
+        "text/event-stream; charset=utf-8"
+    );
+    assert_eq!(live.headers()[header::CACHE_CONTROL], "no-cache, no-store");
+    let mut live_body = live.into_body();
+    assert_eq!(
+        post(
+            &app,
+            "/agents/register",
+            None,
+            register_body(Uuid::new_v4(), "@RS", "session-rs")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (registered_id, registered) = frame_payload(&next_frame(&mut live_body).await);
+    assert_eq!(registered["eventType"], "chat.agent-registered.v1");
+    assert_eq!(registered["role"], "@RS");
+    assert_eq!(registered["sessionId"], "session-rs");
+    wait_current(&app, &service, "@RS", Some("session-rs")).await;
+
+    assert_eq!(
+        post(
+            &app,
+            "/agents/deregister",
+            None,
+            json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@RS"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (deregistered_id, deregistered) = frame_payload(&next_frame(&mut live_body).await);
+    assert_eq!(deregistered["eventType"], "chat.agent-deregistered.v1");
+    assert_eq!(deregistered["sessionId"], Value::Null);
+    assert_eq!(deregistered["registeredAt"], Value::Null);
+
+    let replay = stream_response(&app, Some(&service), Some(&registered_id)).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let mut replay_body = replay.into_body();
+    let (replayed_id, replayed) = frame_payload(&next_frame(&mut replay_body).await);
+    assert_eq!(replayed_id, deregistered_id);
+    assert_eq!(replayed["eventType"], "chat.agent-deregistered.v1");
+
+    let unknown = stream_response(&app, Some(&service), Some(&Uuid::new_v4().to_string())).await;
+    assert_eq!(unknown.status(), StatusCode::CONFLICT);
+    let malformed = stream_response(&app, Some(&service), Some("not-a-guid")).await;
+    assert_eq!(malformed.status(), StatusCode::CONFLICT);
+
+    let no_cursor = stream_response(&app, Some(&service), None).await;
+    let mut no_cursor_body = no_cursor.into_body();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), no_cursor_body.frame())
+            .await
+            .is_err(),
+        "no cursor must be live-only"
+    );
+    assert_eq!(
+        post(
+            &app,
+            "/agents/register",
+            None,
+            register_body(Uuid::new_v4(), "@RS2", "session-rs2")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, second) = frame_payload(&next_frame(&mut no_cursor_body).await);
+    assert_eq!(second["role"], "@RS2");
+    assert_eq!(
+        post(
+            &app,
+            "/agents/remove",
+            Some(&owner),
+            json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@RS2"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), no_cursor_body.frame())
+            .await
+            .is_err(),
+        "Remove must not emit registry event"
+    );
+    let registry_count: i64 =
+        sqlx::query_scalar(r#"SELECT COUNT(*) FROM "ReadModel"."registry_events""#)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(registry_count, 3);
+
+    std::env::set_var("Sse__HeartbeatMs", "30");
+    let heartbeat = stream_response(&app, Some(&service), None).await;
+    let mut heartbeat_body = heartbeat.into_body();
+    assert_eq!(next_frame(&mut heartbeat_body).await, ": heartbeat\n\n");
+    std::env::remove_var("Sse__HeartbeatMs");
 }

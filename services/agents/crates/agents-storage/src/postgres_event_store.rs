@@ -15,7 +15,7 @@ use dtf_seedworks::{
 use crate::{
     AgentEventSerializer, AgentRegistryFactory, AgentSessionReservationStore,
     PostgresAgentEventHandler, PostgresAgentProjectionWriter, PostgresAgentsReadStore,
-    RegistryEventLog,
+    RegistryEventHub, RegistryEventLog,
 };
 
 pub struct AgentEventStreamRehydrator {
@@ -133,6 +133,7 @@ pub struct PostgresAgentsStore {
     event_store: PostgresEventStore<Agents>,
     read_store: PostgresAgentsReadStore,
     serializer: JsonEnvelopeValueObjectSerializer,
+    registry_hub: RegistryEventHub,
 }
 
 impl PostgresAgentsStore {
@@ -142,6 +143,7 @@ impl PostgresAgentsStore {
             event_store: PostgresEventStore::new(command_pool, serializer.clone()),
             read_store: PostgresAgentsReadStore::new(read_pool),
             serializer,
+            registry_hub: RegistryEventHub::new(256),
         }
     }
 
@@ -195,7 +197,11 @@ impl PostgresAgentsStore {
     }
 
     pub fn registry(&self) -> RegistryEventLog {
-        RegistryEventLog::new(self.read_store.pool().clone())
+        RegistryEventLog::with_hub(self.read_store.pool().clone(), self.registry_hub.clone())
+    }
+
+    pub fn registry_hub(&self) -> RegistryEventHub {
+        self.registry_hub.clone()
     }
 
     pub fn rebuild_service(&self) -> PostgresRebuildService<Agents> {

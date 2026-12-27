@@ -1,4 +1,4 @@
-# Agents — статус AG-03/AG-04/AG-05
+# Agents — статус AG-03/AG-04/AG-05/AG-06
 
 Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
 
@@ -49,3 +49,16 @@
 - 2 standalone PostgreSQL HTTP suites PASS; 4 storage suites повторно PASS после подключения durable registry append.
 - Проверены retry/no-op token, concurrent session race, open commands, service product scopes, EX/bypass rules, Remove без registry event и chat-agents metrics.
 - Квитанция — `golden/http-results.json`. Это не dev/prod приёмка.
+
+## Registry Events и SSE AG-06
+
+- Durable registry append публикует только новые записи в per-process bounded hub; idempotent retry не создаёт повторный live event.
+- `/notifications/stream` реализует live/replay, GUID Last-Event-ID, global Sequence + product filter, unknown/malformed 409, no-cursor live-only и heartbeat.
+- Подписка создаётся до replay, поэтому replay/live duplicate сохранён. Lagged receiver завершает поток; cross-hub/cross-process fanout отсутствует.
+- SSE nullable поля и заголовки Content-Type/Cache-Control/Pragma соответствуют .NET. Remove не создаёт event.
+
+## Доказательства AG-06
+
+- 3 HTTP suites + 5 storage PostgreSQL suites PASS, включая фактическое чтение SSE Body frames.
+- Отдельно доказаны replay/live duplicate и отсутствие publish при idempotent retry; hub unit проверяет lag и отсутствие меж-hub доставки.
+- Квитанция — `golden/events-results.json`. gRPC и внешняя приёмка ещё не реализованы.

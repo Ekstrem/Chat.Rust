@@ -6,6 +6,8 @@ use dtf_seedworks::{JsonEnvelopeValueObjectSerializer, RepositoryError, Serializ
 use sqlx::{types::Json, PgPool};
 use uuid::Uuid;
 
+use crate::RegistryEventHub;
+
 pub struct AgentRegistryFactory;
 
 impl AgentRegistryFactory {
@@ -89,11 +91,16 @@ pub struct RegistryStoredEvent {
 #[derive(Clone)]
 pub struct RegistryEventLog {
     pool: PgPool,
+    hub: RegistryEventHub,
 }
 
 impl RegistryEventLog {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self::with_hub(pool, RegistryEventHub::new(256))
+    }
+
+    pub fn with_hub(pool: PgPool, hub: RegistryEventHub) -> Self {
+        Self { pool, hub }
     }
 
     pub async fn append(
@@ -116,10 +123,12 @@ impl RegistryEventLog {
         .map_err(|error| map_sqlx_error("append Agent registry event", error))?;
 
         if let Some(sequence) = sequence {
-            return Ok(RegistryStoredEvent {
+            let stored = RegistryStoredEvent {
                 sequence,
                 event: event.clone(),
-            });
+            };
+            self.hub.publish(stored.clone());
+            return Ok(stored);
         }
 
         self.get(event.event_id).await?.ok_or_else(|| {

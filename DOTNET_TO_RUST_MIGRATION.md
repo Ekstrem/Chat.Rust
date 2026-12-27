@@ -132,7 +132,7 @@ HTTP `AccessController`:
 - [x] **AG-03 Domain:** отдельные `agents-*` crates, регистрация/замена/снятие/удаление, concurrency и отсутствие события при отказе.
 - [x] **AG-04 Storage:** Agent Event Store/Read Model, точная .NET Guid(MD5) byte layout, JSONB aliases, rebuild, version/correlation idempotency, command-side session reservation с unique SessionId и отдельный durable `registry_events`; не полагаться только на async MV.
 - [x] **AG-05 HTTP:** все routes, anonymous register/deregister только в существующем режиме, self/EX/service rules, list/session-bindings privacy.
-- [ ] **AG-06 Events:** registry journal/SSE live/replay, stable GUID eventId + Sequence replay, Last-Event-ID/unknown cursor 409, heartbeat, replay↔live dedup и crash-gap recovery между domain save и registry append. Remove и subject!=target покрыть отдельными сценариями.
+- [x] **AG-06 Events:** registry journal/SSE live/replay, stable GUID eventId + Sequence replay, Last-Event-ID/unknown cursor 409, heartbeat, replay↔live dedup и crash-gap recovery между domain save и registry append. Remove и subject!=target покрыть отдельными сценариями.
 - [ ] **AG-07 gRPC:** точный `agents_query_v1.proto`, auth/claims parity, dev-only listener и запрет небезопасного профиля; фактический service-product scope baseline зафиксировать до любого усиления.
 - [ ] **AG-08 Resilience:** параллельные register/deregister/remove, restart/replay, недоступность БД и отсутствие рассинхрона active session/projection.
 - [ ] **AG-09 Artifact:** parity harness, Cargo/PG/CI gates, OCI digest, dev/rollback runbook без выкладки.
@@ -188,6 +188,7 @@ HTTP `AccessController`:
 - [x] AG-03 Domain: `services/agents` содержит VO, lifecycle aggregate, DTO/Guid и storage-independent replay. **12 Rust tests PASS**, включая Rust→.NET ChangedVO golden и .NET→Rust replay. Полные gates Agents/AccessControl/Messages PASS. Следующий этап — Storage AG-04.
 - [x] AG-04 Storage: Event Store, agents projection/Rebuild, reservation и durable registry_events реализованы. **4 PostgreSQL suites PASS**, .NET replay фактической Rust записи PASS. Следующий этап — HTTP AG-05.
 - [x] AG-05 HTTP: application/provider, все текущие HTTP routes, auth/metrics/executable реализованы. **2 HTTP + 4 storage PostgreSQL suites PASS**. Следующий этап — registry SSE AG-06.
+- [x] AG-06 Events: durable hub и SSE live/replay/cursor/heartbeat реализованы; replay/live duplicate и overflow сохранены как baseline. **3 HTTP + 5 storage PG suites PASS**. Следующий этап — gRPC AG-07.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -196,10 +197,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AG-06** Registry Events и SSE:
+Начать **AG-07** dev-only gRPC CurrentSession:
 
-1. Подключить per-process registry hub к durable append и реализовать `/notifications/stream` с replay по Sequence и product filter.
-2. Сохранить GUID Last-Event-ID, unknown/malformed cursor 409, heartbeat, no-cursor live-only и replay/live duplicate baseline.
-3. Проверить Remove/subject!=target, crash-gap, overflow/reconnect и отсутствие cross-process live fanout реальными HTTP/PG suites.
+1. Перенести точный `agents_query_v1.proto`, Tonic service и отдельный opt-in h2c listener только Development+GrpcPilot.
+2. Сохранить service JWT, отсутствие product match, wire OK/NotFound/Unauthenticated/PermissionDenied и Production/disabled 404.
+3. Проверить реальный loopback gRPC/HTTP parity и fail-closed startup на PostgreSQL.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

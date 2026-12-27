@@ -394,3 +394,40 @@ async fn rust_writes_use_dotnet_context_and_reject_stale_versions() {
     assert!(model.state.is_bound());
     assert_eq!(model.binding().unwrap().registered_at, 1_000);
 }
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn replay_and_live_can_duplicate_but_idempotent_retry_does_not_republish() {
+    let store = PostgresAgentsStore::connect(&database_url().await)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let entries = golden_entries();
+    let registered =
+        AgentRegistryFactory::from_entry(&entries[0], &agents_value_object_serializer(), None)
+            .unwrap()
+            .unwrap();
+    let hub = store.registry_hub();
+    let mut live = hub.subscribe();
+    let appended = store.registry().append(&registered).await.unwrap();
+    let replay = store
+        .registry()
+        .replay_after(Some(0), "Chat")
+        .await
+        .unwrap();
+    assert_eq!(replay.len(), 1);
+    assert_eq!(replay[0].event.event_id, appended.event.event_id);
+    let live_event = live.recv().await.unwrap();
+    assert_eq!(
+        live_event.event.event_id, replay[0].event.event_id,
+        "baseline has no replay/live dedup"
+    );
+
+    let duplicate = store.registry().append(&registered).await.unwrap();
+    assert_eq!(duplicate.sequence, appended.sequence);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(50), live.recv())
+            .await
+            .is_err()
+    );
+}

@@ -1,15 +1,16 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use agents_application::{
     AgentCommand, AgentServices, DeregisterCommand, RegisterCommand, RemoveCommand,
 };
-use agents_storage::PostgresAgentsStore;
+use agents_storage::{PostgresAgentsStore, RegistryStoredEvent};
 use axum::{
+    body::Body,
     extract::{
         rejection::{JsonRejection, QueryRejection},
         Query, State,
     },
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -55,6 +56,7 @@ pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, Re
         .route("/agents/current-session", get(current_session))
         .route("/agents", get(list))
         .route("/agents/session-bindings", get(session_bindings))
+        .route("/notifications/stream", get(notifications))
         .route("/hc", get(|| async { "ok" }))
         .route(
             "/health",
@@ -68,6 +70,124 @@ pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, Re
         metrics,
         AgentsMetrics::observe_http,
     )))
+}
+
+async fn notifications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    query: Result<Query<ProductQuery>, QueryRejection>,
+) -> Response {
+    let Query(query) = match query {
+        Ok(value) => value,
+        Err(error) => return bad_request_text(&error.body_text()),
+    };
+    let Some(product) = query.product.filter(|product| !product.trim().is_empty()) else {
+        return bad_request_text("product: обязателен");
+    };
+    let can_use = state.auth.identify(&headers).is_some_and(|identity| {
+        identity.bypass || identity.is_service || identity.is_lm() || identity.product == product
+    });
+    if !can_use {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+
+    // Baseline subscribes before replay, so replay/live duplicates are possible.
+    let mut receiver = state.services.registry_hub.subscribe();
+    let cursor = match last_event_id(&headers) {
+        Ok(cursor) => cursor,
+        Err(response) => return response,
+    };
+    let replay = if let Some(cursor) = cursor {
+        match state.services.registry.get(cursor).await {
+            Ok(Some(cursor)) => match state
+                .services
+                .registry
+                .replay_after(Some(cursor.sequence), &product)
+                .await
+            {
+                Ok(entries) => entries,
+                Err(error) => return internal(error),
+            },
+            Ok(None) => return resync_required(),
+            Err(error) => return internal(error),
+        }
+    } else {
+        Vec::new()
+    };
+    let heartbeat = heartbeat_interval();
+    let stream = async_stream::stream! {
+        for entry in replay {
+            match registry_frame(&entry) {
+                Ok(frame) => yield Ok::<String, std::io::Error>(frame),
+                Err(error) => {
+                    tracing::error!(%error, "Agents SSE serialization failed");
+                    return;
+                }
+            }
+        }
+        loop {
+            let sleep = tokio::time::sleep(heartbeat);
+            tokio::select! {
+                _ = sleep => yield Ok(": heartbeat\n\n".to_owned()),
+                received = receiver.recv() => match received {
+                    Ok(entry) if entry.event.product == product => match registry_frame(&entry) {
+                        Ok(frame) => yield Ok(frame),
+                        Err(error) => {
+                            tracing::error!(%error, "Agents SSE serialization failed");
+                            return;
+                        }
+                    },
+                    Ok(_) => {},
+                    Err(_) => return,
+                }
+            }
+        }
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache, no-store")
+        .header(header::PRAGMA, "no-cache")
+        .body(Body::from_stream(stream))
+        .unwrap_or_else(internal)
+}
+
+fn last_event_id(headers: &HeaderMap) -> Result<Option<uuid::Uuid>, Response> {
+    let mut values = headers.get_all("last-event-id").iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(resync_required());
+    }
+    let value = value.to_str().map_err(|_| resync_required())?.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    uuid::Uuid::parse_str(value)
+        .map(Some)
+        .map_err(|_| resync_required())
+}
+
+fn resync_required() -> Response {
+    (StatusCode::CONFLICT, "Last-Event-ID: resync required").into_response()
+}
+
+fn heartbeat_interval() -> Duration {
+    std::env::var("Sse__HeartbeatMs")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_millis(15_000))
+}
+
+fn registry_frame(entry: &RegistryStoredEvent) -> Result<String, serde_json::Error> {
+    let payload = serde_json::to_string(&entry.event)?;
+    Ok(format!(
+        "id: {}\nevent: {}\ndata: {}\n\n",
+        entry.event.event_id, entry.event.event_type, payload
+    ))
 }
 
 async fn register(
