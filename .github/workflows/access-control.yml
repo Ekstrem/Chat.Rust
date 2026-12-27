@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     env:
-      CARGO_TARGET_DIR: services/access-control/target
+      CARGO_TARGET_DIR: ${{ github.workspace }}/services/access-control/target
     services:
       postgres:
         image: postgres:17-alpine
