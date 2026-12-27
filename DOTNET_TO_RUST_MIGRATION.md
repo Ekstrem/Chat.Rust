@@ -156,7 +156,7 @@ HTTP `AccessController`:
 - [x] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
 - [x] **BD-06 Concurrency:** повтор одного commit, advisory/fence по RulesEpoch, старый worker не затирает новое поколение даже после успеха/ошибки, параллельный poller/restart и смена ref во время чтения. Откат правил — только с новым большим epoch.
 - [x] **BD-07 Parity:** одинаковые Git fixtures на .NET/Rust и сравнение карточек, actions, pagination, errors и повторной проекции.
-- [ ] **BD-08 Artifact:** PostgreSQL/restart tests, Cargo/CI gates, OCI digest, операторские readiness/rollback правила; не подменять ими Board write API.
+- [x] **BD-08 Artifact:** PostgreSQL/restart tests, Cargo/CI gates, OCI digest, операторские readiness/rollback правила; не подменять ими Board write API.
 
 ## 7. Вывод совмещённого `Chat.Api`
 
@@ -201,18 +201,19 @@ HTTP `AccessController`:
 - [x] BD-05 API: standalone routes/JWT/errors/config/poller реализованы. **3 HTTP + 3 Git + 3 storage + 1 LiveSmoke = 10/10 PASS**. Следующий этап — Concurrency BD-06.
 - [x] BD-06 Concurrency: BlockingGit success/failure, полный P02 epoch lifecycle, parallel same-commit/restart проверены. Общий regression **13/13 PASS**. Следующий этап — differential Parity BD-07.
 - [x] BD-07 Parity: реальные .NET/Rust процессы на одном Git fixture — **22/22 cases PASS**, DB counts `4|6|3`; исходные **15/15 cases Mapped**. Следующий этап — CI/OCI/rollback BD-08.
+- [x] BD-08 Artifact: Board CI `52166252540` полностью PASS; AMD64 OCI `sha256:cacc8fa0468c832e37dc8d793b0a86f881ff37a28fe3b7883a8e790f623fd17e`, 3 слоя и nonroot/git/8080 runtime независимо проверены. Rollback задокументирован, выкладка не выполнялась.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
-- [ ] Board implementation завершён по BD-01…BD-08.
+- [x] Board implementation завершён по BD-01…BD-08.
 - [ ] **TC-FULL Test Case Parity:** поимённая матрица каждого .NET Fact/Theory data row → Rust test → assertions и фактический receipt. Ноль Missing/Unreviewed/Unexecuted; любые исключения имеют отдельное approved решение. Равенство числа тестов не засчитывается. Журнал — `docs/TEST_CASE_PARITY.md`.
 - [ ] Все внешние dev/prod приёмки и вывод legacy выполнены по отдельным полномочиям и квитанциям.
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **BD-08** Board Artifact и операторский rollback:
+Следующий этап — **legacy consumers и оставшийся TC-FULL**:
 
-1. Добавить Board CI с fmt/clippy/build/tests, всеми PostgreSQL/Git suites, LiveSmoke и differential.
-2. Собрать linux/amd64 OCI на pinned Rust/DTF revisions и независимо проверить manifest/config/layers.
-3. Задокументировать BoardDb expand/restart/rollback, poller stop, сохранение поколений и запрет Board-first/dev/prod без отдельной приёмки.
+1. Завершить поимённую test-case parity AccessControl и Messages, включая все исходные Fact/Theory rows и execution receipts.
+2. Составить фактический consumer/route inventory Chat.Api и split storage; не объявлять legacy неиспользуемым только из-за новых сервисов.
+3. После полного TC-FULL подготовить cross-service smoke/rollback и отдельно решать прекращение трафика и вывод legacy. Board-first не включается автоматически.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

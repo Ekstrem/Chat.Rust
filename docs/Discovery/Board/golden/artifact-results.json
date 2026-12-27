@@ -1,0 +1,21 @@
+{
+  "ciRun": 52166252540,
+  "codeRevision": "4511d5193b3b10082150af2a9da70aaf2a8af667",
+  "verify": "pass",
+  "differential": {
+    "casesPassed": 22,
+    "failed": 0,
+    "databaseCounts": "4|6|3"
+  },
+  "oci": {
+    "platform": "linux/amd64",
+    "manifestDigest": "sha256:cacc8fa0468c832e37dc8d793b0a86f881ff37a28fe3b7883a8e790f623fd17e",
+    "configDigest": "sha256:31271539b7ebbf79b09b59defc0a79bff44c966e2f035f33dfefe1d8e884903b",
+    "layoutIndexDigest": "sha256:19f99f65e78bb79db4a829d1fdf0e6f4bd458cb46972b36802c44284369a7945",
+    "layersVerified": 3,
+    "dtfRevision": "53c806b236cda8874f72b644e75410f6c986dc13",
+    "runtime": "nonroot 65532:65532; board-api entrypoint; git; 8080/tcp"
+  },
+  "rollback": "DEPLOYMENT.md: additive BoardDb, stop new poller, preserve generations, new larger epoch for previous rules",
+  "scope": "CI and independently verified OCI archive; not registry evidence, dev/prod deployment or Board-first switch"
+}

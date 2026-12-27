@@ -80,3 +80,13 @@
 - После синхронизации второго snapshot для обоих products: **22/22 cases PASS**, DB counts `.NET = Rust = 4|6|3`.
 
 Квитанция — `golden/differential-results.json`. Это локальная parity, не dev/prod приёмка и не Board-first switch.
+
+## CI, OCI и rollback BD-08
+
+- Board CI включает fmt/clippy/build/tests, 3 storage + 3 Git + 3 concurrency + 3 HTTP PG suites, opt-in LiveSmoke, 22-case differential и AMD64 OCI.
+- CI run `52166252540`: verify, differential и image полностью PASS.
+- AMD64 OCI manifest `sha256:cacc8fa0468c832e37dc8d793b0a86f881ff37a28fe3b7883a8e790f623fd17e`; 3 слоя, revision и DTF labels независимо проверены.
+- Runtime config подтверждён: nonroot `65532:65532`, `board-api` entrypoint, git, `8080/tcp`.
+- `DEPLOYMENT.md` фиксирует .NET Npgsql/Rust URL config, BoardDb additive migration, poller stop, сохранение поколений и rollback только новым большим epoch.
+
+Квитанция — `golden/artifact-results.json`. Выкладка, registry promotion, dev/prod и Board-first не выполнялись.
