@@ -52,6 +52,7 @@ fn first_register_creates_bound_state_and_registered_at_is_version() {
         ("Chat", "@BE")
     );
     assert!(created.state.is_bound());
+    assert_eq!(created.version, 1_000);
     assert_eq!(created.binding().unwrap().session_id, "session-a");
     assert_eq!(created.binding().unwrap().registered_at, 1_000);
     for key in ["Root", "SessionBinding", "State"] {
@@ -71,6 +72,7 @@ fn same_binding_is_successful_noop_without_event_or_new_correlation() {
     );
     assert_eq!(repeated.result(), DomainOperationResult::Success);
     assert!(repeated.changed_value_objects().is_empty());
+    assert_eq!(model(&repeated).version, model(&first).version);
     assert_eq!(model(&repeated).correlation_token, token);
 }
 
@@ -84,6 +86,8 @@ fn rebind_replaces_only_session_binding() {
         "session-b",
     );
     assert_eq!(rebound.result(), DomainOperationResult::Success);
+    assert_eq!(model(&rebound).root, model(&first).root);
+    assert_eq!(model(&first).binding().unwrap().session_id, "session-a");
     assert_eq!(model(&rebound).binding().unwrap().session_id, "session-b");
     assert_eq!(model(&rebound).binding().unwrap().registered_at, 2_000);
     assert_eq!(rebound.changed_value_objects().len(), 1);
@@ -106,10 +110,10 @@ fn deregister_and_existing_unbound_follow_distinct_noop_rules() {
         next(&unbound).deregister_session(&command("DeregisterSession", "@BE@Chat", 3_000));
     assert_eq!(repeated.result(), DomainOperationResult::Success);
     assert!(repeated.changed_value_objects().is_empty());
-    assert_exception(
-        &empty().deregister_session(&command("DeregisterSession", "", 1_000)),
-        "product/role",
-    );
+    assert_eq!(model(&repeated).version, model(&unbound).version);
+    let missing = empty().deregister_session(&command("DeregisterSession", "", 1_000));
+    assert!(missing.changed_value_objects().is_empty());
+    assert_exception(&missing, "product/role");
 }
 
 #[test]
@@ -140,12 +144,16 @@ fn remove_is_terminal_for_every_command() {
 
 #[test]
 fn strict_role_product_identity_and_session_rules_match_dotnet() {
-    for role in ["@BE@Chat", "@1BE", "BE", "@BE-R"] {
+    for role in ["@BE@Chat", "@1BE", "BE", "@BE-R", "@DO "] {
         assert_exception(
             &empty().register_session(&command("RegisterSession", "", 1_000), "Chat", role, "s"),
-            "product/role",
+            "composite role not allowed",
         );
     }
+    assert_exception(
+        &empty().register_session(&command("RegisterSession", "", 1_000), "Chat", "", "s"),
+        "product/role",
+    );
     assert_exception(
         &empty().register_session(&command("RegisterSession", "", 1_000), "", "@BE", "s"),
         "product/role",
@@ -154,7 +162,26 @@ fn strict_role_product_identity_and_session_rules_match_dotnet() {
         &empty().register_session(&command("RegisterSession", "", 1_000), "Chat", "@BE", ""),
         "sessionId",
     );
+    assert_exception(
+        &empty().register_session(&command("RegisterSession", "", 1_000), "Chat", "@BE", "   "),
+        "sessionId",
+    );
+    for role in ["@R2", "@DO_2"] {
+        let allowed =
+            empty().register_session(&command("RegisterSession", "", 1_000), "Chat", role, "s");
+        assert_eq!(allowed.result(), DomainOperationResult::Success);
+        assert_eq!(model(&allowed).root.role, role);
+    }
     let first = registered();
+    assert_exception(
+        &next(&first).register_session(
+            &command("RegisterSession", "", 2_000),
+            "OtherProduct",
+            "@BE",
+            "other",
+        ),
+        "неизменна",
+    );
     assert_exception(
         &next(&first).register_session(
             &command("RegisterSession", "", 2_000),

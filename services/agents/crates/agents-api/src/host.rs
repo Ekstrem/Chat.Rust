@@ -355,7 +355,10 @@ async fn session_bindings(
     let Some(identity) = state.auth.identify(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if identity.bypass || !identity.is_service {
+    if identity.bypass {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !identity.is_service {
         return forbidden();
     }
     let Query(query) = match query {

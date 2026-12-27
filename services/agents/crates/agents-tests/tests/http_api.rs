@@ -186,6 +186,16 @@ async fn register_query_auth_retry_noop_metrics_and_remove_work_over_real_postgr
         StatusCode::UNAUTHORIZED
     );
 
+    let composite = post(
+        &app,
+        "/agents/register",
+        None,
+        json!({"correlationToken":Uuid::new_v4(),"product":"XDiary","role":"@DO@DigiTFactory","sessionId":"s"}),
+    )
+    .await;
+    assert_eq!(composite.0, StatusCode::BAD_REQUEST);
+    assert!(composite.2.contains("composite role not allowed"));
+
     let token = Uuid::new_v4();
     let body = register_body(token, "@BE", "session-a");
     let (status, success, _) = post(&app, "/agents/register", Some("invalid"), body.clone()).await;
@@ -436,7 +446,7 @@ async fn deregister_reservation_concurrency_and_bypass_rules_match_baseline() {
         get(&bypass, "/agents/session-bindings?product=Chat", None)
             .await
             .0,
-        StatusCode::FORBIDDEN
+        StatusCode::UNAUTHORIZED
     );
     assert_eq!(get(&bypass, "/agents", None).await.0, StatusCode::OK);
     assert_eq!(

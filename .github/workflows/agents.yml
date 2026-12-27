@@ -1,0 +1,183 @@
+name: Agents CI
+
+on:
+  push:
+    branches: [main, mrd/rust-microservices-migration]
+    paths:
+      - services/agents/**
+      - tools/compare_agents.py
+      - tools/verify_oci_image.py
+      - docs/Discovery/Agents/**
+      - docs/TEST_CASE_PARITY.md
+      - .github/workflows/agents.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - services/agents/**
+      - tools/compare_agents.py
+      - tools/verify_oci_image.py
+      - docs/Discovery/Agents/**
+      - docs/TEST_CASE_PARITY.md
+      - .github/workflows/agents.yml
+
+concurrency:
+  group: agents-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
+  DTF_REF: mrd/dtf-53c806b-pinned
+  DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
+  PGPASSWORD: chat_dev
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Format
+        working-directory: services/agents
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        working-directory: services/agents
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build
+        working-directory: services/agents
+        run: cargo build --workspace --all-targets --locked
+      - name: Tests
+        working-directory: services/agents
+        run: cargo test --workspace --locked
+      - name: PostgreSQL storage
+        working-directory: services/agents
+        run: cargo test -p agents-tests --test postgres_persistence --locked -- --ignored --test-threads=1
+      - name: PostgreSQL HTTP and SSE
+        working-directory: services/agents
+        run: cargo test -p agents-tests --test http_api --locked -- --ignored --test-threads=1
+      - name: PostgreSQL gRPC
+        working-directory: services/agents
+        run: cargo test -p agents-tests --test grpc_api --locked -- --ignored --test-threads=1
+      - name: PostgreSQL resilience
+        working-directory: services/agents
+        run: cargo test -p agents-tests --test resilience --locked -- --ignored --test-threads=1
+
+  differential:
+    runs-on: ubuntu-latest
+    needs: verify
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/services/agents/target
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat
+          ref: af970aeb3aaa2ea550213a4a21487460711341fb
+          path: dotnet-chat
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Install PostgreSQL and Python gRPC tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql python3-venv
+          python3 -m venv .venv
+          .venv/bin/pip install grpcio grpcio-tools
+      - name: Build .NET Agents
+        run: dotnet build dotnet-chat/src/Agents.Api/Agents.Api.csproj --configuration Release
+      - name: Build Rust Agents
+        working-directory: services/agents
+        run: cargo build -p agents-api --locked
+      - name: Differential HTTP SSE gRPC acceptance
+        run: >-
+          .venv/bin/python tools/compare_agents.py
+          --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
+          --rust services/agents/target/debug/agents-api
+          --pg-bin "$(pg_config --bindir)"
+          --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
+          --pg-port 5432
+          --pg-user postgres
+          --out artifacts/agents-differential
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agents-differential
+          path: artifacts/agents-differential
+          if-no-files-found: error
+
+  image:
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build AMD64 OCI archive
+        run: >-
+          docker buildx build --platform linux/amd64
+          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
+          --file services/agents/Dockerfile
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
+          --output type=oci,dest=artifacts/agents-amd64.oci.tar .
+      - name: Verify OCI manifest and layers
+        run: >-
+          python3 tools/verify_oci_image.py artifacts/agents-amd64.oci.tar
+          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
+          --out artifacts/oci-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agents-amd64-oci
+          path: |
+            artifacts/agents-amd64.oci.tar
+            artifacts/oci-receipt.json
+          if-no-files-found: error
