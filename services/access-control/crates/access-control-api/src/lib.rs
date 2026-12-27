@@ -1,3 +1,11 @@
-//! AccessControl API crate. No host is exposed before domain/storage acceptance.
+//! AccessControl HTTP API.
 
-pub const IMPLEMENTATION_STATUS: &str = "no-host-yet";
+mod contracts;
+mod host;
+mod jwt;
+mod metrics;
+
+pub use contracts::*;
+pub use host::{build_app, build_postgres_app};
+pub use jwt::{AccessAuth, AccessAuthError, AccessIdentity};
+pub use metrics::AccessMetrics;

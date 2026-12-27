@@ -5,3 +5,26 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[dependencies]
+access-control-application = { path = "../access-control-application" }
+access-control-domain = { path = "../access-control-domain" }
+access-control-domain-services = { path = "../access-control-domain-services" }
+access-control-internal-contracts = { path = "../access-control-internal-contracts" }
+access-control-storage = { path = "../access-control-storage" }
+async-trait.workspace = true
+axum = "0.8"
+dtf-eventbus-inmemory.workspace = true
+dtf-seedworks.workspace = true
+jsonwebtoken = { version = "9.3", default-features = false }
+prometheus = { version = "0.14", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres"] }
+tokio.workspace = true
+tracing = "0.1"
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

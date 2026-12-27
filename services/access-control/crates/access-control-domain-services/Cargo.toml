@@ -9,6 +9,9 @@ repository.workspace = true
 [dependencies]
 access-control-domain = { path = "../access-control-domain" }
 dtf-seedworks.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

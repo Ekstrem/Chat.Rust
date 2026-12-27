@@ -8,4 +8,12 @@ repository.workspace = true
 
 [dependencies]
 access-control-domain = { path = "../access-control-domain" }
+access-control-domain-services = { path = "../access-control-domain-services" }
 access-control-internal-contracts = { path = "../access-control-internal-contracts" }
+async-trait.workspace = true
+dtf-seedworks.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

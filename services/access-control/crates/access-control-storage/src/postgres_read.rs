@@ -201,3 +201,18 @@ fn decode_audit(row: sqlx::postgres::PgRow) -> Result<DelegationAuditReadModel, 
         delegation: row.try_get::<Json<_>, _>("Delegation").map_err(decode)?.0,
     })
 }
+
+#[async_trait::async_trait]
+impl access_control_application::AccessQueryRepository for PostgresAccessReadStore {
+    async fn by_subject(
+        &self,
+        product: &str,
+        role: &str,
+    ) -> Result<Option<AgentAccessReadModel>, RepositoryError> {
+        PostgresAccessReadStore::by_subject(self, product, role).await
+    }
+
+    async fn list(&self) -> Result<Vec<AgentAccessReadModel>, RepositoryError> {
+        PostgresAccessReadStore::list(self).await
+    }
+}

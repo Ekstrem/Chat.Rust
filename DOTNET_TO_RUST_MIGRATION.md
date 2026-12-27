@@ -104,7 +104,7 @@ HTTP `AccessController`:
 - [x] **AC-03 Workspace:** добавить отдельные `access-control-{domain,domain-services,internal-contracts,application,storage,api,tests}` crates в независимый workspace `services/access-control` по QG-618; не смешивать агрегат с Messages.
 - [x] **AC-04 Domain:** реализовать VO, aggregate operations, expiry/revoke/delegation/managers/throttle и все negative transitions; golden serialization fixtures и .NET replay/projection compatibility без PostgreSQL.
 - [x] **AC-05 Storage:** PostgreSQL Event Store, обе Read Models, атомарная agent_access+audit projection, replay/Rebuild, .NET row compatibility, correlation/version idempotency и exact subject/target/topic queries. Отдельные тесты: duplicate/out-of-order и audit-only loss после частичной проекции.
-- [ ] **AC-06 HTTP:** все 11 routes, DTO/defaults/errors, numeric enum JSON, self/service/LM/EX/manager authorization, `/hc` и метрики без раскрытия субъектов; не добавлять не найденные в baseline routes.
+- [x] **AC-06 HTTP:** все 11 routes, DTO/defaults/errors, numeric enum JSON, self/service/LM/EX/manager authorization, `/hc` и метрики без раскрытия субъектов; не добавлять не найденные в baseline routes.
 - [ ] **AC-07 gRPC:** Tonic server `AccessVerdicts`, проверка machine identity, optional fields, topic/counter/time semantics, non-OK для caller errors, ограниченный payload/timeout.
 - [ ] **AC-08 Parity:** двухпроцессный .NET/Rust harness на чистой PostgreSQL; одинаковые allow/deny/reason/escalation по HTTP и gRPC, delayed projection и revoke с учётом фактической асинхронности. Штатный Messages не передаёт topic/counters, поэтому delegation/throttle дополнительно проверяются прямыми доверенными verdict-запросами.
 - [ ] **AC-09 Messages E2E:** реальный Rust Messages + Rust AccessControl + PostgreSQL. Разрешение даёт одну запись; policy deny, caller auth errors, timeout, unavailable и missing/invalid reply не создают Event Store/journal записей и не вызывают HTTP fallback в gRPC-профиле.
@@ -178,6 +178,7 @@ HTTP `AccessController`:
 - [x] AC-02 Design: пять discovery-артефактов, drift register, traceability и первые .NET golden fixtures находятся в `docs/Discovery/AccessControl/`.
 - [x] AC-03/AC-04: независимый workspace `services/access-control`; 49 новых tests PASS, полные Cargo gates AccessControl и regression gates Messages PASS. HTTP и gRPC оставались следующими этапами.
 - [x] AC-05 Storage: PostgreSQL Event Store/Read Models/atomic projection и migrations реализованы; три explicit PG suites PASS, .NET replay Rust event PASS. Следующий этап — HTTP AC-06.
+- [x] AC-06 HTTP: application provider/commands/queries и все 11 routes реализованы, JWT/metrics/executable добавлены; два standalone PostgreSQL HTTP suites PASS, полные Cargo gates AccessControl и Messages PASS. Следующий этап — gRPC AC-07.
 - [ ] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -185,10 +186,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AC-06** в `services/access-control` поверх проверенного PostgreSQL backend:
+Начать **AC-07** в `services/access-control` поверх проверенного HTTP/application backend:
 
-1. Реализовать command/query application handlers и все 11 HTTP routes с исходными DTO/defaults/statuses, включая numeric TopicKind и фактические 400/403/404.
-2. Добавить JWT/self/service/LM/EX/manager authorization, `/hc` и нормализованные метрики без субъектов в labels.
-3. Прогнать standalone PostgreSQL HTTP matrix и .NET differential parity до перехода к gRPC AC-07.
+1. Добавить Tonic server `chat.access.v1.AccessVerdicts` по точному `access-verdict-v1.proto`: machine bearer metadata, optional fields, topic/counter/time semantics, non-OK для caller errors.
+2. Проверить HTTP/gRPC parity на одной Read Model и ограничить trusted service inputs, timeout и message size.
+3. Выполнить AC-08 двухпроцессный .NET↔Rust differential и AC-09 Messages E2E: policy deny и сбои не создают Event Store/journal записей и не вызывают HTTP fallback.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

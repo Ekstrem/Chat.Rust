@@ -91,3 +91,46 @@ pub struct VerdictView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub escalation_role: Option<String>,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RightsView {
+    pub product: String,
+    pub role: String,
+    pub write_targets: Vec<AccessTargetView>,
+    pub read_targets: Vec<AccessTargetView>,
+    pub managers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessTargetView {
+    pub target: String,
+    pub granted_at: i64,
+    pub expires_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub throttle: Option<ThrottleView>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThrottleView {
+    pub max_per_hour: i32,
+    pub max_per_window: i32,
+    pub window_ms: i64,
+    pub escalation_role: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegationView {
+    pub delegator: String,
+    pub delegate: String,
+    pub topic_kind: TopicKind,
+    pub topic_id: String,
+    pub topic_product: String,
+    pub expires_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<i64>,
+    pub expired: bool,
+}

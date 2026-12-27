@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04/AC-05
+# AccessControl — статус AC-03/AC-04/AC-05/AC-06
 
 ## Проверено на текущем дереве
 
@@ -25,4 +25,13 @@
 
 ## Ещё не готово
 
-HTTP API/auth, gRPC server, полный двухпроцессный .NET↔Rust HTTP parity, CI/OCI и любая dev/prod приёмка. PostgreSQL реализован и проверен локально, но работающий публичный микросервис ещё не собран.
+## HTTP AC-06
+
+- Application provider/commands/queries используют DTF repository и `AggregateCompletion`; durable EventStore handler подписан до Projection handler. Command success не выдаётся за завершённую проекцию.
+- Реализованы все 11 HTTP routes, DTO/defaults/errors, numeric TopicKind, JWT self/service/LM/EX/manager, `/hc` и нормализованные метрики без субъектов и query в labels.
+- Два standalone PostgreSQL HTTP suites PASS: auth/grant/revoke/correlation retry/throttle/read-write и delegation/managers/AC2. Async Read Model проверяется ожиданием конкретного результата, не предположением мгновенной проекции.
+- `access-control-api` собран как executable. Проверка использует in-process Axum Router; отдельный TCP process smoke пока не заявляется.
+
+## Ещё не готово
+
+gRPC server, полный двухпроцессный .NET↔Rust HTTP parity, CI/OCI и любая dev/prod приёмка. HTTP реализован и проверен локально, внешняя приёмка не выполнялась.
