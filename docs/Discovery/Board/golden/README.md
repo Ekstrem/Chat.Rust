@@ -1,0 +1,10 @@
+# Board golden fixtures
+
+Источник: фактический `Board.Api` из `Chat@af970aeb3aaa2ea550213a4a21487460711341fb`.
+
+- `parser-cards.json` — шесть валидных состояний/действий и четыре parser rejection, полученные реальным `BoardCardParser`.
+- `cursor.json` — точный подписанный .NET cursor, decoded Generation/Product/Subject/Filter/CardId и подтверждённое отклонение tampering.
+- `provenance.json` — исходный SHA, типы parser/cursor и точный payload.
+- `baseline-results.json` — **15/15 Integration cases PASS** через прямой runner на PostgreSQL, включая изолированный Kestrel LiveSmoke; отдельный VSTest infrastructure error.
+
+Board read-only: DomainEvents отсутствуют. Источником snapshot являются явный manifest + read-only Git HEAD; generation/epoch/rulesVersion хранятся в собственной PostgreSQL Read Store. Эти fixtures — вход будущего Rust parity, а не доказательство его готовности.

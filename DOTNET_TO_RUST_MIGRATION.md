@@ -149,8 +149,8 @@ HTTP `AccessController`:
 
 ### 6.2. Implementation checklist
 
-- [ ] **BD-01 Baseline:** зафиксировать CardPaths/KnownRoles/RulesEpoch/options, `rulesVersion`, HMAC-cursor fixtures, SQL/schema, API/snapshot responses и Board integration suites.
-- [ ] **BD-02 Design:** discovery для projection-only сервиса без выдуманного command aggregate; доказать Git snapshot → parse → projection → query.
+- [x] **BD-01 Baseline:** зафиксировать CardPaths/KnownRoles/RulesEpoch/options, `rulesVersion`, HMAC-cursor fixtures, SQL/schema, API/snapshot responses и Board integration suites.
+- [x] **BD-02 Design:** discovery для projection-only сервиса без выдуманного command aggregate; доказать Git snapshot → parse → projection → query.
 - [ ] **BD-03 Storage:** BoardDb schema/migrations и совместимые проекции `board_sync`, `board_generation`, `board_card`; атомарная вставка полного поколения и переключение `ActiveGeneration` одной транзакцией, без полуопубликованного состояния.
 - [ ] **BD-04 Indexer:** чтение точного Git commit через `rev-parse`/`ls-tree`/`cat-file` без рабочего дерева и выполнения кода, доверенные пути/роли, parser/rulesVersion, повторный HEAD перед commit, идемпотентный poller и unavailable/stale без «пустой очереди».
 - [ ] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
@@ -194,6 +194,8 @@ HTTP `AccessController`:
 - [x] AG-08 Resilience: concurrent lifecycle, restart/Rebuild, closed pool и registry failure recovery проверены. Полный Agents regression **12/12 PG suites PASS**. Следующий этап — parity/artifact AG-09.
 - [x] AG-09 Artifact: **42/42 differential cases PASS**, CI run 52105571965 полностью PASS; AMD64 OCI manifest `sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673` и 20 слоёв независимо проверены. Domain test parity 21/21 Mapped; 9 Integration cases остаются Unreviewed.
 - [x] AG-TC: оставшиеся Integration gaps закрыты; Agents **33/33 cases covered** (32 Mapped + 1 approved .NET-only GC exclusion), Missing/Unreviewed/Unexecuted=0. Финальные **15/15 PG + 42/42 differential PASS**. Следующий этап — Board BD-01.
+- [x] BD-01 Baseline: Board **12 methods / 15 cases**, прямой runner **15/15 PASS** на PostgreSQL, включая isolated Kestrel LiveSmoke. Parser/cursor golden и независимая HMAC проверка сохранены; VSTest отдельно infrastructure error.
+- [x] BD-02 Design: пять projection-only discovery-артефактов, drift register, traceability и полный test-case inventory готовы. Rust Board отсутствует, все будущие parity cases честно Missing. Следующий этап — BoardDb Storage BD-03.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -202,10 +204,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **BD-01** Board baseline и discovery:
+Начать **BD-03** BoardDb Storage:
 
-1. Зафиксировать фактический Board.Api/Domain/Storage, Git read-only snapshot, parser/cursor/epoch и .NET tests.
-2. Подготовить пять discovery-артефактов, drift register, golden cards/events и поимённую test-case матрицу Board.
-3. Затем BD-02: отдельный `services/board` Domain/Storage workspace без write-path и без авто-onboard legacy системы.
+1. Создать отдельный projection-only `services/board` workspace и совместимые `board_sync`, `board_generation`, `board_card` migrations.
+2. Реализовать атомарную вставку полного поколения, ActiveGeneration pointer, unchanged no-op и transactional read DTO/cursor.
+3. Покрыть unbuilt/empty/stale/fresh, rulesVersion/RulesEpoch и generation atomicity реальными PostgreSQL suites до подключения Git poller.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
