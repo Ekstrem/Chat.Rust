@@ -73,3 +73,36 @@ fn dotnet_rules_version_is_byte_compatible_and_epoch_is_not_hashed() {
     new_epoch.rules_epoch += 1;
     assert_eq!(BoardRulesVersion::compute(&options, &new_epoch), expected);
 }
+
+#[test]
+fn unknown_role_and_both_bare_verdicts_keep_safe_diagnostics() {
+    let parser = BoardCardParser;
+    let unknown = parser
+        .parse(
+            "cards/BE-001.md",
+            "# BE-001 — Работа\n**Статус:** В работе\n**Исполнитель:** @UNKNOWN\n",
+            Some("@LM"),
+            &roles(),
+        )
+        .unwrap();
+    assert_eq!(unknown.next_role, None);
+    assert!(unknown.diagnostic.is_some());
+    let known = parser
+        .parse(
+            "cards/BE-001.md",
+            "# BE-001 — Работа\n**Статус:** В работе\n**Исполнитель:** @BE\n",
+            Some("@LM"),
+            &roles(),
+        )
+        .unwrap();
+    assert_eq!(known.next_role.as_deref(), Some("@BE"));
+    for verdict in ["принято", "доработка"] {
+        let card = parser.parse(
+            "cards/BE-001.md",
+            &format!("# BE-001 — Поставка\n**Статус:** На проверке\n**Исполнитель:** @BE\n**Проверяет:** @AR\n**Вердикт:** {verdict}\n"),
+            Some("@LM"), &roles(),
+        ).unwrap();
+        assert_eq!(card.next_role, None);
+        assert!(card.diagnostic.is_some());
+    }
+}

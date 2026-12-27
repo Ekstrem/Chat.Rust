@@ -46,3 +46,16 @@
 - Parser 6 valid + 4 invalid golden и RulesVersion exact hash PASS.
 - **3/3 Git+PG suites PASS**: stale→recovery, missing/duplicate/symlink no partial, HEAD guard+poller isolation.
 - 3/3 storage regression повторно PASS. Квитанция — `golden/indexer-results.json`. HTTP API следующий этап.
+
+## Standalone HTTP API BD-05
+
+- `board-api` реализует три GET routes, JWT issuer/audience/signature/lifetime, exact product authorization и optional kind в cursor subject. Bypass отсутствует.
+- Сохранены 400/401/403/404/409/503, limit/status validation, Repeatable Read DTO/cursor и отсутствие write/metrics routes.
+- Standalone env config включает Board Projects/CardPaths/KnownRoles/RulesEpoch, порт 8080 по умолчанию, `/hc` + `/health` и optional poller.
+- KnownRoles не используется как auth allowlist; валидный token с ролью вне registry читает обзор, но не создаёт personal action.
+
+## Доказательства BD-05
+
+- **3 HTTP + 3 Git + 3 storage = 9/9 PG suites PASS**.
+- Отдельный opt-in LiveSmoke: **1/1 PASS** на настоящем `board-api` процессе, dynamic loopback, disposable Git/PostgreSQL и poller enabled.
+- Итого **10/10 PASS**; квитанция — `golden/api-results.json`. Dev/prod и Board-first не активировались.

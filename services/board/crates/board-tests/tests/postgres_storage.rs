@@ -231,6 +231,13 @@ async fn atomic_publication_unbuilt_empty_unchanged_and_keyset_reads() {
     assert_eq!(empty_page.total, 0);
     assert!(empty_page.items.is_empty());
     assert_eq!(empty_page.snapshot.generation, 2);
+    assert_eq!(empty_page.snapshot.commit_sha, sha('a'));
+    assert_eq!(empty_page.snapshot.rules_version, "rules-2");
+    assert_ne!(
+        empty_page.snapshot.rules_version,
+        page1.snapshot.rules_version
+    );
+    assert_eq!(empty_page.snapshot.freshness, "fresh");
     assert_eq!(
         store.publish(&first, Some(2), None).await.unwrap(),
         PublishOutcome::EpochFenced

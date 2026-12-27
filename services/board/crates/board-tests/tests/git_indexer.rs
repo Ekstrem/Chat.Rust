@@ -208,12 +208,14 @@ async fn real_git_invalid_snapshot_stays_stale_then_recovers() {
         .await
         .unwrap();
     assert_eq!(stale.snapshot.generation, 1);
+    assert_eq!(stale.snapshot.commit_sha, first_sha);
     assert_eq!(stale.snapshot.freshness, "stale");
+    assert_eq!(stale.items[0].next_role.as_deref(), Some("@AR"));
     repo.write(
         "cards/BE-001.md",
         "# BE-001 — Работа\n**Статус:** В работе\n**Исполнитель:** @BE\n",
     );
-    repo.commit();
+    let recovered_sha = repo.commit();
     assert_eq!(
         indexer.publish(&store, &options, "Chat").await.unwrap(),
         PublishOutcome::Published(2)
@@ -233,6 +235,7 @@ async fn real_git_invalid_snapshot_stays_stale_then_recovers() {
         .await
         .unwrap();
     assert_eq!(recovered.snapshot.freshness, "fresh");
+    assert_eq!(recovered.snapshot.commit_sha, recovered_sha);
     assert_eq!(recovered.items[0].next_role.as_deref(), Some("@BE"));
     assert_eq!(
         store

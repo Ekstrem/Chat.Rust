@@ -1,0 +1,27 @@
+{
+  "sourceBase": "1b0388f380c3850a0702b5b8e4eae6a28eb0c7cc",
+  "postgres": {
+    "http": 3,
+    "git": 3,
+    "storage": 3,
+    "passed": 9,
+    "failed": 0
+  },
+  "standaloneLiveSmoke": {
+    "passed": 1,
+    "failed": 0,
+    "activation": "explicit BOARD_LIVE_SMOKE=1 and BOARD_API_BIN",
+    "scope": "real board-api process on dynamic loopback port with disposable Git and PostgreSQL; poller enabled"
+  },
+  "verified": [
+    "three Board GET routes with JWT issuer audience signature lifetime checks",
+    "valid token missing product or role gets 403 and anonymous or invalid gets 401",
+    "KnownRoles remains parser registry rather than authorization allowlist",
+    "unbuilt 503 empty 200 unknown 404 cursor 400 and generation 409",
+    "keyset pagination total before cursor and product isolation",
+    "no write route and no metrics route",
+    "anonymous hc plus health and standalone env configuration",
+    "real poller publishes fixture HEAD before authenticated my-actions"
+  ],
+  "scope": "local isolated implementation; no dev/prod deployment or Board-first switch"
+}

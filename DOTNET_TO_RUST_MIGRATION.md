@@ -153,7 +153,7 @@ HTTP `AccessController`:
 - [x] **BD-02 Design:** discovery для projection-only сервиса без выдуманного command aggregate; доказать Git snapshot → parse → projection → query.
 - [x] **BD-03 Storage:** BoardDb schema/migrations и совместимые проекции `board_sync`, `board_generation`, `board_card`; атомарная вставка полного поколения и переключение `ActiveGeneration` одной транзакцией, без полуопубликованного состояния.
 - [x] **BD-04 Indexer:** чтение точного Git commit через `rev-parse`/`ls-tree`/`cat-file` без рабочего дерева и выполнения кода, доверенные пути/роли, parser/rulesVersion, повторный HEAD перед commit, идемпотентный poller и unavailable/stale без «пустой очереди».
-- [ ] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
+- [x] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
 - [ ] **BD-06 Concurrency:** повтор одного commit, advisory/fence по RulesEpoch, старый worker не затирает новое поколение даже после успеха/ошибки, параллельный poller/restart и смена ref во время чтения. Откат правил — только с новым большим epoch.
 - [ ] **BD-07 Parity:** одинаковые Git fixtures на .NET/Rust и сравнение карточек, actions, pagination, errors и повторной проекции.
 - [ ] **BD-08 Artifact:** PostgreSQL/restart tests, Cargo/CI gates, OCI digest, операторские readiness/rollback правила; не подменять ими Board write API.
@@ -198,6 +198,7 @@ HTTP `AccessController`:
 - [x] BD-02 Design: пять projection-only discovery-артефактов, drift register, traceability и полный test-case inventory готовы. Rust Board отсутствует, все будущие parity cases честно Missing. Следующий этап — BoardDb Storage BD-03.
 - [x] BD-03 Storage: projection-only workspace, exact BoardDb schema, atomic publisher, epoch/generation fences и Repeatable Read queries реализованы. **3/3 PG suites + exact .NET cursor golden PASS**. Следующий этап — Git Indexer BD-04.
 - [x] BD-04 Indexer: read-only Git reader, strict parser, exact RulesVersion, HEAD guard и poller failure isolation реализованы. **3/3 Git+PG + 3/3 storage suites PASS**, parser/RulesVersion golden совпали. Следующий этап — HTTP API BD-05.
+- [x] BD-05 API: standalone routes/JWT/errors/config/poller реализованы. **3 HTTP + 3 Git + 3 storage + 1 LiveSmoke = 10/10 PASS**. Следующий этап — Concurrency BD-06.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -206,10 +207,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **BD-05** Board HTTP API:
+Начать **BD-06** Board Concurrency:
 
-1. Добавить `board-api` executable с тремя query routes, обязательным JWT без bypass и exact product authorization.
-2. Сохранить limit 1..100, status validation, 400/401/403/404/409/503, DTO/cursor и отсутствие write/metrics routes.
-3. Добавить порт 8080, `/hc` + `/health`, opt-in poller config и standalone HTTP/Git/PostgreSQL suites.
+1. Воспроизвести BlockingGitReader race: старый build успешно/с ошибкой завершается после нового и не перезаписывает generation/freshness.
+2. Проверить restart/parallel poller, unchanged commit, RulesEpoch fence и HEAD change под нагрузкой.
+3. Закрепить rollback только новым большим epoch и отсутствие ложного stale от superseded worker.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

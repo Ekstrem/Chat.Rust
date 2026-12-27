@@ -9,5 +9,6 @@
 - `storage-results.json` — Rust BoardDb **3/3 PostgreSQL suites PASS** и exact .NET cursor byte compatibility.
 - `rules-version.json` — фактический .NET canonical rules hash вход/результат.
 - `indexer-results.json` — **3/3 Git+PostgreSQL suites PASS**, parser/RulesVersion golden и 3/3 storage regression.
+- `api-results.json` — **3 HTTP + 3 Git + 3 storage + 1 standalone LiveSmoke = 10/10 PASS**.
 
 Board read-only: DomainEvents отсутствуют. Источником snapshot являются явный manifest + read-only Git HEAD; generation/epoch/rulesVersion хранятся в собственной PostgreSQL Read Store. Эти fixtures — вход будущего Rust parity, а не доказательство его готовности.
