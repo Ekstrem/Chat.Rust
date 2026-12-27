@@ -1,0 +1,32 @@
+{
+  "commandSuccess": {
+    "success": true,
+    "agentId": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+    "reasons": []
+  },
+  "commandFailure": {
+    "success": false,
+    "agentId": "00000000-0000-0000-0000-000000000000",
+    "reasons": [
+      "agent: \u0440\u043E\u043B\u044C \u043D\u0435 \u043D\u0430\u0439\u0434\u0435\u043D\u0430"
+    ]
+  },
+  "bound": {
+    "product": "Chat",
+    "role": "@BE",
+    "registered": true,
+    "sessionId": "session-a",
+    "registeredAt": 1000
+  },
+  "unbound": {
+    "product": "Chat",
+    "role": "@BE",
+    "registered": false
+  },
+  "currentSession": {
+    "product": "Chat",
+    "role": "@BE",
+    "sessionId": "session-a",
+    "registeredAt": 1000
+  }
+}

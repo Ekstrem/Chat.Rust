@@ -1,0 +1,17 @@
+{
+  "source": "Chat Agents .NET",
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "serializer": "Agents.Storage.AgentsValueObjectSerializer",
+  "deterministicAgentId": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+  "domainCommandNames": [
+    "RegisterSession",
+    "DeregisterSession",
+    "RemoveAgent"
+  ],
+  "domainReplayVerified": true,
+  "notes": [
+    "AgentState is a string object with value Bound/Unbound/Removed",
+    "Unbound has null SessionBinding",
+    "Null SessionId is omitted from public AgentView"
+  ]
+}

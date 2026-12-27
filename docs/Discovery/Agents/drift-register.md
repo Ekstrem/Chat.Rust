@@ -1,0 +1,26 @@
+# Agents — drift register
+
+Baseline — `Chat@af970ae`; draft `03-ddd/BC-Agents` не является доказательством реализации. Колонка «перенос» фиксирует поведение первого Rust slice до отдельного approved contract change. Ни один пункт не является заявлением, что Rust уже готов.
+
+| ID | Draft vs фактический код / особый случай | Перенос и обязательная проверка |
+|---|---|---|
+| AG-D-01 | Command draft обещает 403 register поверх Removed; фактический controller возвращает **400**. Deregister/Remove поверх Removed тоже 400 | Сохранить 400 + failure DTO; матрица всех трёх routes |
+| AG-D-02 | Draft называет deregister незарегистрированного агента no-op success. Standalone code: несуществующий identity → **400**; уже существующий Unbound → 200 no-op. Unit-test имеет misleading name, но assert=Exception; legacy `Chat.Agents.Domain.Tests` отличается | Oracle только `Agents.Domain`/standalone; отдельные missing/Unbound/Removed cases |
+| AG-D-03 | Register/Deregister открыты: self-claim не проверяется, JWT не нужен даже в required, invalid bearer не закрывает open path. Context draft местами говорит о предварительном создании владельцем | Первый open register создаёт агента; auth matrix anonymous/invalid/cross-role; не добавлять self-check молча |
+| AG-D-04 | `06-auth-requirements` описывает PendingBound, ConfirmAgent, bootstrapToken, 201, token/binding в response | Не переносить как baseline: только Unbound/Bound/Removed, три command routes, 200/400 и AgentOperationResult без JWT |
+| AG-D-05 | CorrelationToken «required» только в draft. В коде omitted → `Guid.Empty`, отдельной 400 нет; request fingerprint отсутствует | Зафиксировать допуск Empty и глобальный unique/early lookup; hardening только отдельным решением |
+| AG-D-06 | No-op success не публикует ChangedVO и не сохраняет CorrelationToken. Token no-op можно повторно использовать для последующей реальной команды | Отдельный `no_op_token_is_not_durable` oracle; не называть no-op exactly-once |
+| AG-D-07 | Query draft ссылается на ReadAccess/AccessManager. `GET /agents` их не вызывает: service/LM любой product, agent exact own product, `@EX` без special list right, bypass всё; blank product у privileged caller = все products | `list_without_access_manager_product_matrix`; sessionId скрыть, Bound.registeredAt сохранить |
+| AG-D-08 | Product rules не uniform: REST CurrentSession и gRPC service могут любой product; SessionBindings требует exact service product claim; SSE service/LM любой product | Три отдельные auth matrices, не переносить одно правило на все routes |
+| AG-D-09 | Remove создаёт DomainEvent и меняет MV/reservation, но **не создаёт registry event/SSE tombstone** | Не выдумывать `chat.agent-removed.*`; acceptance проверяет отсутствие event + batch resync |
+| AG-D-10 | DomainEvents save и registry_events append не атомарны. Crash-gap не восстанавливается correlation retry; Rebuild agents не rebuild registry log | Fault-injection после DomainEvents до registry; обязателен явный recovery/resync design до distributed claims |
+| AG-D-11 | SSE subscribe до replay + нет EventId dedup → replay/live duplicate. Без cursor истории нет; hub local/256, overflow closes; нет cross-instance fanout | `replay_live_dedup_gap`, no-cursor seed, overflow/reconnect и multi-instance tests; не обещать exactly-once |
+| AG-D-12 | Deregister product ищется в async MV; при lag registry event пропускается. При open actor SubjectName может быть empty/чужим, поэтому rebind/deregister payload Role не всегда target role | Delayed-projection + anonymous/cross-role registry fixtures; не считать текущие bypass tests полным покрытием |
+| AG-D-13 | Command 200 ждёт durable, но не MV. Draft Query API читается как немедленно доступный | Сохранить eventual consistency; poll/catch-up и projection failure/Rebuild tests |
+| AG-D-14 | Draft MV содержит registered/removed bool; фактическая таблица содержит State + Version. List скрывает sessionId, но не registeredAt | Миграция/DTO golden по реальным колонкам; не добавлять draft bool columns |
+| AG-D-15 | `AgentsController.cs` в baseline сохранён UTF-16LE BOM и UTF-8 reader считает его binary; это риск mojibake/ошибочной перекодировки. Причины/JSON и SSE контракты должны оставаться UTF-8 | Снять raw golden, не «чинить» текст молча во время переноса; Unicode round-trip и byte-compatible fixtures |
+| AG-D-16 | Draft описывает command Version metadata, но HTTP DTO её не принимает; сервер ставит Unix ms и корректирует монотонность. RegisteredAt=resulting Version, reservation.RegisteredAt другой UtcNow | Разделить три timestamp/version значения; int64/monotonic/overflow golden |
+| AG-D-17 | Remove доступен `@EX` независимо от target product и trusted bypass; CurrentSession service тоже не product-scoped | Сохранить фактические 401/403 и cross-product oracle; усиление scope — отдельное решение |
+| AG-D-18 | gRPC CurrentSession существует только как Development pilot с required JWT; disabled/production не имеет gRPC endpoint | Не объявлять production parity; проверить OK/NotFound/Unauthenticated/PermissionDenied и fail-closed startup |
+
+Если поведение меняется по новому решению, нужны ссылка на решение, отдельный differential/acceptance test и явная пометка несовместимости. До этого Rust сравнивается с baseline выше.

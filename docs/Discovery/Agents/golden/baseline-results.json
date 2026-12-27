@@ -1,0 +1,32 @@
+{
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "domain": {
+    "command": "dotnet run --project src/Agents.Domain.Tests/Agents.Domain.Tests.csproj --configuration Release",
+    "status": "pass",
+    "passed": 21,
+    "failed": 0,
+    "skipped": 0
+  },
+  "integration": {
+    "directRunner": {
+      "status": "pass",
+      "passed": 12,
+      "failed": 0,
+      "command": "dotnet run --project AgentsDirectRunner.csproj --configuration Release",
+      "contentRoot": "C:/Users/About/Documents/GitHub/Chat/src",
+      "postgres": "isolated per-test databases on loopback PostgreSQL 17",
+      "note": "Direct reflection invocation with normal xUnit async lifecycle; WebApplicationFactory uses the real src solution root and copied Agents.Api.deps.json. Temporary deps file removed after the run."
+    },
+    "vstest": {
+      "status": "infrastructure_error_before_test_execution",
+      "command": "dotnet test src/Agents.IntegrationTests/Agents.IntegrationTests.csproj --configuration Release",
+      "error": "Win32Exception(5) in DefaultEngineInvoker.SetParentProcessExitCallback",
+      "note": "This is not a test assertion failure and is separate from the direct 12/12 PASS."
+    }
+  },
+  "domainEvents": {
+    "commands": ["RegisterSession", "DeregisterSession", "RemoveAgent"],
+    "dotnetReplay": "pass",
+    "boundedContext": "IAgents"
+  }
+}
