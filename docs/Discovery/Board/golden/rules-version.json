@@ -1,0 +1,17 @@
+{
+  "fullPath": "C:\\Users\\About\\Documents\\DTF\\Chat.Rust\\.tools\\board-golden\\fixture-repo",
+  "branch": "refs/heads/main",
+  "paths": [
+    "cards/BE-002.md",
+    "cards/BE-001.md"
+  ],
+  "knownRoles": [
+    "@BE",
+    "@LM"
+  ],
+  "parser": "board-card-v1",
+  "nextAction": "board-next-v1",
+  "coordinator": "@LM",
+  "epoch": 9,
+  "rulesVersion": "2bc7979ea4c3a857cb8380d990922fb9e7ca910d4028d228a3d0572984f78d45"
+}

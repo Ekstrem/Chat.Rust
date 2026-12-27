@@ -6,6 +6,25 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardProjectOptions {
+    pub repository_path: String,
+    pub branch: String,
+    pub card_paths: Vec<String>,
+    pub rules_epoch: i64,
+    pub known_roles: Vec<String>,
+    pub coordinator_role: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardOptions {
+    pub projects: std::collections::BTreeMap<String, BoardProjectOptions>,
+    pub poll_seconds: i64,
+    pub max_age_seconds: i64,
+    pub parser_version: String,
+    pub next_action_version: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoardSourceCard {
@@ -160,7 +179,7 @@ impl BoardCursorCodec {
     }
 }
 
-fn dotnet_json_string(value: &str) -> String {
+pub fn dotnet_json_string(value: &str) -> String {
     let encoded = serde_json::to_string(value).expect("string JSON serialization");
     let mut output = String::with_capacity(encoded.len());
     for character in encoded.chars() {

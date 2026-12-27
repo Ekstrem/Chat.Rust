@@ -1,0 +1,32 @@
+{
+  "sourceBase": "f8d6307754f8182acae7473b442dec353ec44bac",
+  "golden": {
+    "parserCases": 6,
+    "invalidParserCases": 4,
+    "rulesVersion": "byte-compatible",
+    "cursor": "byte-compatible"
+  },
+  "gitPostgres": {
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      "real_git_invalid_snapshot_stays_stale_then_recovers",
+      "missing_duplicate_and_symlink_never_publish_partial_generation",
+      "head_guard_and_poller_failure_isolation_preserve_consistency"
+    ]
+  },
+  "storageRegression": {
+    "passed": 3,
+    "failed": 0
+  },
+  "verified": [
+    "read-only rev-parse ls-tree cat-file with strict paths and regular blob checks",
+    "strict UTF-8 and eight parser statuses with safe bare verdict diagnostics",
+    "explicit CardPaths and project KnownRoles without auto-discovery",
+    "full path branch ordinal paths roles parser nextAction coordinator rules hash",
+    "second HEAD read under publication guard",
+    "missing duplicate symlink and invalid parser input never partially publish",
+    "poller continues to next product after isolated build failure"
+  ],
+  "scope": "local disposable Git repositories and PostgreSQL; no HTTP service or dev/prod access"
+}

@@ -32,3 +32,17 @@
 - **3/3 PostgreSQL suites PASS**: atomic publication/read, failure/stale/epoch/rules, superseded worker.
 - Golden cursor encode/decode/tamper PASS; cross-product/subject cursor и limit/status validation проверены.
 - Квитанция — `golden/storage-results.json`. Git reader/poller и HTTP API ещё не реализованы.
+
+## Git Indexer и Parser BD-04
+
+- `GitSnapshotReader` использует только read-only `rev-parse`, `ls-tree`, `cat-file`; strict branch/path/SHA/regular-blob/UTF-8 checks, shell и выполнение кода repo отсутствуют.
+- Strict parser повторяет восемь statuses, canonical front matter, duplicate rejection, project KnownRoles, pause/review diagnostics и safe bare verdict.
+- `BoardRulesVersion` byte-compatible с .NET: full path, исходная branch, UTF-16 Ordinal sorting, parser/nextAction/coordinator; epoch в hash не входит.
+- `BoardIndexer` связывает observed generation, parse, second HEAD guard и storage publication. Git/parser errors вызывают mark_failure без частичного поколения.
+- `poll_once` сортирует products и продолжает после ошибки одного product.
+
+## Доказательства BD-04
+
+- Parser 6 valid + 4 invalid golden и RulesVersion exact hash PASS.
+- **3/3 Git+PG suites PASS**: stale→recovery, missing/duplicate/symlink no partial, HEAD guard+poller isolation.
+- 3/3 storage regression повторно PASS. Квитанция — `golden/indexer-results.json`. HTTP API следующий этап.

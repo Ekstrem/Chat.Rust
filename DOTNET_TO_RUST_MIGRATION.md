@@ -152,7 +152,7 @@ HTTP `AccessController`:
 - [x] **BD-01 Baseline:** зафиксировать CardPaths/KnownRoles/RulesEpoch/options, `rulesVersion`, HMAC-cursor fixtures, SQL/schema, API/snapshot responses и Board integration suites.
 - [x] **BD-02 Design:** discovery для projection-only сервиса без выдуманного command aggregate; доказать Git snapshot → parse → projection → query.
 - [x] **BD-03 Storage:** BoardDb schema/migrations и совместимые проекции `board_sync`, `board_generation`, `board_card`; атомарная вставка полного поколения и переключение `ActiveGeneration` одной транзакцией, без полуопубликованного состояния.
-- [ ] **BD-04 Indexer:** чтение точного Git commit через `rev-parse`/`ls-tree`/`cat-file` без рабочего дерева и выполнения кода, доверенные пути/роли, parser/rulesVersion, повторный HEAD перед commit, идемпотентный poller и unavailable/stale без «пустой очереди».
+- [x] **BD-04 Indexer:** чтение точного Git commit через `rev-parse`/`ls-tree`/`cat-file` без рабочего дерева и выполнения кода, доверенные пути/роли, parser/rulesVersion, повторный HEAD перед commit, идемпотентный poller и unavailable/stale без «пустой очереди».
 - [ ] **BD-05 API:** три routes, JWT/product authorization, page limits 1..100, восемь статусов, 409 на смену snapshot, 503 до первого снимка и корректный 404. При mixed .NET/Rust сохранить `rulesVersion` и HMAC-cursor либо явно инвалидировать cursor и потребовать перечитать список.
 - [ ] **BD-06 Concurrency:** повтор одного commit, advisory/fence по RulesEpoch, старый worker не затирает новое поколение даже после успеха/ошибки, параллельный poller/restart и смена ref во время чтения. Откат правил — только с новым большим epoch.
 - [ ] **BD-07 Parity:** одинаковые Git fixtures на .NET/Rust и сравнение карточек, actions, pagination, errors и повторной проекции.
@@ -197,6 +197,7 @@ HTTP `AccessController`:
 - [x] BD-01 Baseline: Board **12 methods / 15 cases**, прямой runner **15/15 PASS** на PostgreSQL, включая isolated Kestrel LiveSmoke. Parser/cursor golden и независимая HMAC проверка сохранены; VSTest отдельно infrastructure error.
 - [x] BD-02 Design: пять projection-only discovery-артефактов, drift register, traceability и полный test-case inventory готовы. Rust Board отсутствует, все будущие parity cases честно Missing. Следующий этап — BoardDb Storage BD-03.
 - [x] BD-03 Storage: projection-only workspace, exact BoardDb schema, atomic publisher, epoch/generation fences и Repeatable Read queries реализованы. **3/3 PG suites + exact .NET cursor golden PASS**. Следующий этап — Git Indexer BD-04.
+- [x] BD-04 Indexer: read-only Git reader, strict parser, exact RulesVersion, HEAD guard и poller failure isolation реализованы. **3/3 Git+PG + 3/3 storage suites PASS**, parser/RulesVersion golden совпали. Следующий этап — HTTP API BD-05.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -205,10 +206,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **BD-04** Git Indexer и Parser:
+Начать **BD-05** Board HTTP API:
 
-1. Перенести read-only `rev-parse`/`ls-tree`/`cat-file`, trusted paths и regular-blob/UTF-8 проверки без выполнения кода из repo.
-2. Реализовать strict parser восьми statuses, explicit CardPaths/KnownRoles, BoardRulesVersion и HEAD guard перед commit.
-3. Подключить poller к observed-generation/mark-failure и проверить invalid/missing/symlink/HEAD-change/stale на реальных Git+PostgreSQL fixtures.
+1. Добавить `board-api` executable с тремя query routes, обязательным JWT без bypass и exact product authorization.
+2. Сохранить limit 1..100, status validation, 400/401/403/404/409/503, DTO/cursor и отсутствие write/metrics routes.
+3. Добавить порт 8080, `/hc` + `/health`, opt-in poller config и standalone HTTP/Git/PostgreSQL suites.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
