@@ -101,6 +101,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
+          repository: Ekstrem/Chat
+          ref: af970aeb3aaa2ea550213a4a21487460711341fb
+          path: dotnet-chat
+      - uses: actions/checkout@v4
+        with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
           ref: ${{ env.DTF_REF }}
           path: DigiTFactory.Rust.Libraries
@@ -116,14 +121,14 @@ jobs:
       - name: Install PostgreSQL client tools
         run: sudo apt-get update && sudo apt-get install --yes postgresql
       - name: Build .NET AccessControl
-        run: dotnet build src/AccessControl.Api/AccessControl.Api.csproj --configuration Release
+        run: dotnet build dotnet-chat/src/AccessControl.Api/AccessControl.Api.csproj --configuration Release
       - name: Build Rust AccessControl
         working-directory: services/access-control
         run: cargo build -p access-control-api --locked
       - name: Differential HTTP acceptance
         run: >-
           python3 tools/compare_access_control.py
-          --dotnet src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll
+          --dotnet dotnet-chat/src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll
           --rust services/access-control/target/debug/access-control-api
           --pg-bin "$(pg_config --bindir)"
           --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
