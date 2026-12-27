@@ -149,7 +149,7 @@ fn budget_security(
         None | Some("http") => {
             let url = optional_env("CHAT_ACCESS_CONTROL_URL")?
                 .or(optional_env("Services__AccessControl")?)
-                .unwrap_or_else(|| "http://127.0.0.1:8092/".to_owned());
+                .unwrap_or_else(|| "http://127.0.0.1:8080/".to_owned());
             Arc::new(HttpAccessVerdictClient::new(&url, &token)?)
         }
         Some("grpc") if profile == DeploymentProfile::BudgetCqrs => {
