@@ -135,7 +135,7 @@ HTTP `AccessController`:
 - [x] **AG-06 Events:** registry journal/SSE live/replay, stable GUID eventId + Sequence replay, Last-Event-ID/unknown cursor 409, heartbeat, replay↔live dedup и crash-gap recovery между domain save и registry append. Remove и subject!=target покрыть отдельными сценариями.
 - [x] **AG-07 gRPC:** точный `agents_query_v1.proto`, auth/claims parity, dev-only listener и запрет небезопасного профиля; фактический service-product scope baseline зафиксировать до любого усиления.
 - [x] **AG-08 Resilience:** параллельные register/deregister/remove, restart/replay, недоступность БД и отсутствие рассинхрона active session/projection.
-- [ ] **AG-09 Artifact:** parity harness, Cargo/PG/CI gates, OCI digest, dev/rollback runbook без выкладки.
+- [x] **AG-09 Artifact:** parity harness, Cargo/PG/CI gates, OCI digest, dev/rollback runbook без выкладки.
 
 ## 6. Срез 3 — Board
 
@@ -191,18 +191,19 @@ HTTP `AccessController`:
 - [x] AG-06 Events: durable hub и SSE live/replay/cursor/heartbeat реализованы; replay/live duplicate и overflow сохранены как baseline. **3 HTTP + 5 storage PG suites PASS**. Следующий этап — gRPC AG-07.
 - [x] AG-07 gRPC: точный proto и dev-only Tonic listener реализованы; реальный HTTP/gRPC parity и коды 0/5/16/7 PASS. **1 gRPC + 3 HTTP + 5 storage PG suites PASS**. Следующий этап — Resilience AG-08.
 - [x] AG-08 Resilience: concurrent lifecycle, restart/Rebuild, closed pool и registry failure recovery проверены. Полный Agents regression **12/12 PG suites PASS**. Следующий этап — parity/artifact AG-09.
+- [x] AG-09 Artifact: **42/42 differential cases PASS**, CI run 52105571965 полностью PASS; AMD64 OCI manifest `sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673` и 20 слоёв независимо проверены. Domain test parity 21/21 Mapped; 9 Integration cases остаются Unreviewed.
 - [x] AccessControl implementation завершён по AC-01…AC-10.
-- [ ] Agents implementation завершён по AG-01…AG-09.
+- [x] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
 - [ ] **TC-FULL Test Case Parity:** поимённая матрица каждого .NET Fact/Theory data row → Rust test → assertions и фактический receipt. Ноль Missing/Unreviewed/Unexecuted; любые исключения имеют отдельное approved решение. Равенство числа тестов не засчитывается. Журнал — `docs/TEST_CASE_PARITY.md`.
 - [ ] Все внешние dev/prod приёмки и вывод legacy выполнены по отдельным полномочиям и квитанциям.
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AG-09** Parity и delivery Agents:
+Начать **AG-TC** закрытие оставшихся 9 Integration Unreviewed перед Board:
 
-1. Создать двухпроцессный .NET↔Rust harness для HTTP/SSE/gRPC statuses, lifecycle, correlation и DB counts на отдельных PostgreSQL fixtures.
-2. Добавить CI всех явных PG suites и AMD64 OCI с pinned DTF/source labels и независимо проверенным manifest digest.
-3. Приложить rollback/runbook и обновить поимённую test-case parity matrix. Dev/prod выкладка не выполняется.
+1. Перенести недостающие list/resolve-unbound, cross-product reservation conflict/body и полную registry sequence assertions.
+2. Добавить dual-product SessionBindings/auth matrix, SSE event-line и gRPC raw-wire/disabled assertions; platform-specific metrics оформить явно, не удалить молча.
+3. Обновить `test-case-parity.md` до 0 Missing/Unreviewed/Unexecuted по Agents или оформить отдельные approved exclusions; только затем начать Board BD-01.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

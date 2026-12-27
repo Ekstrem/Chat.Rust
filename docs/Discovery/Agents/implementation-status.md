@@ -1,4 +1,4 @@
-# Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07/AG-08
+# Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07/AG-08/AG-09
 
 Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
 
@@ -87,3 +87,13 @@
 
 - 3 новых resilience PG tests PASS; полный regression — **12/12 PASS**: 3 resilience + 1 gRPC + 3 HTTP + 5 storage.
 - Квитанция — `golden/resilience-results.json`. Локальные restart/failure injection не являются dev/prod испытанием.
+
+## Parity и delivery AG-09
+
+- Двухпроцессный .NET↔Rust differential — **42/42 cases PASS** по HTTP, SSE и gRPC; counts `DomainEvents|agents|reservations|registry_events = 6|3|2|5` совпали.
+- CI run `52105571965`: Cargo/PG verify, differential и AMD64 OCI — все PASS.
+- OCI независимо скачан и проверен: manifest `sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673`, 20 слоёв, source `c088e1d998784f07cf58d376b36025d34010b1a7`.
+- Dockerfile, env/rollback docs и single-writer runbook готовы. `chat-agents` label не меняется, HTTP port 8080, `/hc` + `/health`.
+- Поимённый test audit: Domain **21/21 cases Mapped**, Missing=0; Integration **3/12 Mapped**, 9 Unreviewed с конкретными пробелами. TC-FULL не заявляется.
+
+Квитанции: `golden/differential-results.json`, `golden/artifact-results.json`, `test-case-parity.md`. Dev/prod не менялся.
