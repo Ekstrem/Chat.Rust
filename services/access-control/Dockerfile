@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM rust:stable-bookworm AS build
+FROM rust:1.100-bookworm AS build
 WORKDIR /workspace/services/access-control
 COPY services/access-control/Cargo.toml services/access-control/Cargo.lock ./
 COPY services/access-control/crates ./crates
