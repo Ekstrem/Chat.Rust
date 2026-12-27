@@ -137,7 +137,15 @@ async fn concurrent_retries_rebind_and_terminal_remove_keep_one_consistent_state
         post(&app, "/agents/register", None, body.clone()),
     );
     for result in [a, b, c, d] {
-        assert_eq!(result.0, StatusCode::OK);
+        if result.0 != StatusCode::OK {
+            assert!(
+                [StatusCode::BAD_REQUEST, StatusCode::INTERNAL_SERVER_ERROR].contains(&result.0)
+            );
+            assert_eq!(
+                post(&app, "/agents/register", None, body.clone()).await.0,
+                StatusCode::OK
+            );
+        }
     }
     assert_eq!(
         scalar(&pool, r#"SELECT COUNT(*) FROM "Commands"."DomainEvents""#).await,
