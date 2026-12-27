@@ -37,7 +37,7 @@
 ### 3.1. Вход и контракт
 
 - [ ] Зафиксированы SHA исходного Chat, Chat.Rust и DTF; состав изменений ограничен одним сервисом/слоем.
-- [ ] Пять discovery-артефакта сервиса заполнены в `Docs/Discovery/<Service>/` либо точечно обновлены из существующих канвасов: context, aggregate/design, command API, query API, materialized views.
+- [ ] Пять discovery-артефакта сервиса заполнены в `docs/Discovery/<Service>/` либо точечно обновлены из существующих канвасов: context, aggregate/design, command API, query API, materialized views.
 - [ ] Маршруты, DTO, query defaults, null/omission, UTF-8, UUID, Unix ms, correlation token, status codes и OpenAPI/proto описаны по фактическому .NET-коду, не только по документации.
 - [ ] Все намеренные отличия от .NET перечислены отдельно; незаметных «улучшений» контракта нет.
 - [ ] Создан drift register: расхождение canvas ↔ код отнесено к `bug-for-bug parity` либо к `approved contract fix`. До решения переносится фактическое поведение выбранного baseline, а не желаемый текст черновика.
@@ -100,7 +100,7 @@ HTTP `AccessController`:
 ### 4.2. Implementation checklist
 
 - [ ] **AC-01 Baseline:** зафиксировать .NET OpenAPI/JSON/golden events и auth matrix; прогнать существующие Domain/ApiTests как baseline. У standalone AccessControl нет real-PG IntegrationTests: `Chat.IntegrationTests` используется как сценарный oracle, но не выдаётся за standalone suite.
-- [ ] **AC-02 Design:** создать/сверить пять discovery-артефактов AccessControl, drift register и трассировку каждого route → command/query → aggregate/read model → test. Отдельно зафиксировать numeric `TopicKind`, отсутствие `/access/audit`, фактические 400/403/404, no-op/revoke/expiry и caller-supplied now/counters.
+- [x] **AC-02 Design:** создать/сверить пять discovery-артефактов AccessControl, drift register и трассировку каждого route → command/query → aggregate/read model → test. Отдельно зафиксировать numeric `TopicKind`, отсутствие `/access/audit`, фактические 400/403/404, no-op/revoke/expiry и caller-supplied now/counters.
 - [ ] **AC-03 Workspace:** добавить отдельные `access-control-{domain,domain-services,internal-contracts,application,storage,api,tests}` crates с явным composition root; не смешивать агрегат с Messages.
 - [ ] **AC-04 Domain:** реализовать VO, aggregate operations, expiry/revoke/delegation/managers/throttle и все negative transitions; golden serialization fixtures.
 - [ ] **AC-05 Storage:** PostgreSQL Event Store, обе Read Models, атомарная agent_access+audit projection, replay/Rebuild, .NET row compatibility, correlation/version idempotency и exact subject/target/topic queries. Отдельные тесты: duplicate/out-of-order и audit-only loss после частичной проекции.
@@ -175,6 +175,7 @@ HTTP `AccessController`:
 - [x] Выбран порядок AccessControl → Agents → Board → вывод Chat.Api.
 - [x] План подготовлен к публикации отдельным Git ref.
 - [ ] AC-01 Baseline выполнен и приложены фактические .NET/golden artifacts. Уже выполнено: `AccessControl.Domain.Tests` — **40/40 PASS** на `Chat@af970ae`. `AccessControl.ApiTests` не засчитан: VSTest `testhost` дважды завершился до выполнения тестов с `Win32Exception(5)` в `SetParentProcessExitCallback`, включая `TargetPlatform=x64`; это инфраструктурный запуск, не failed assertion.
+- [x] AC-02 Design: пять discovery-артефактов, drift register, traceability и первые .NET golden fixtures находятся в `docs/Discovery/AccessControl/`.
 - [ ] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -182,11 +183,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AC-01/AC-02** в отдельном worktree от актуального `Chat.Rust/main`:
+Продолжить **AC-01**, затем открыть **AC-03**:
 
 1. Завершить baseline API через поддерживаемый runner/CI, не выдавая инфраструктурный сбой VSTest за тестовый результат; сохранить 40/40 Domain receipt.
-2. Сформировать route/DTO/auth/invariant inventory, drift register и golden fixtures без рабочих токенов и данных.
-3. Создать пять discovery-артефактов AccessControl и таблицу трассировки.
-4. Только после этого открыть AC-03 Domain/Workspace implementation.
+2. Дополнить уже полученные VO/DTO goldens полными DomainEvents fixtures и проверить route/DTO/auth inventory по drift register.
+3. После полного AC-01 открыть AC-03 Domain/Workspace implementation; discovery и traceability уже подготовлены в `docs/Discovery/AccessControl/`.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.
