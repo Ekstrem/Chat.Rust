@@ -1,0 +1,38 @@
+# Полный перенос тесткейсов .NET → Rust
+
+Это обязательный финальный DoD, а не текущее заявление о готовности. Равенство количества тестов само по себе ничего не доказывает.
+
+## Обязательная матрица
+
+Для каждого исходного `.NET` test case фиксируется строка:
+
+| Поле | Содержимое |
+|---|---|
+| Source | проект, файл и полное `Type.Method` |
+| Case | Fact или отдельный Theory data row со всеми параметрами |
+| Rust target | crate, файл и полное имя `#[test]`/`#[tokio::test]` |
+| Assertions | какие исходные проверки сохранены, включая отсутствие события/записи |
+| Execution | точная команда и receipt фактического запуска |
+| Status | Ported / Split / Combined / Approved exclusion |
+
+`Split` и `Combined` допускаются, если видно отображение всех исходных assertions. Exclusion требует ссылки на отдельное решение и доказательства неприменимости; «пока не реализовано» не является exclusion.
+
+## Правила полноты
+
+1. Инвентаризируются `[Fact]`, `[Theory]` и каждый Theory data row, а не только методы.
+2. Включаются Domain, API/auth/status, persistence, negative, concurrency, replay, rebuild, recovery и rollback cases.
+3. Игнорируемый PostgreSQL/SSE/gRPC тест засчитывается только после явного запуска на реальном fixture.
+4. Инфраструктурный сбой runner не является PASS и не является исходным failing test.
+5. Изменённое поведение должно ссылаться на drift register/approved contract change; нельзя удалить кейс ради зелёного результата.
+6. Финальный automated audit должен выдать `0 Missing`, `0 Unreviewed`, `0 Unexecuted` по всем обязательным кейсам. Общая цель нельзя закрыть до этого.
+
+## Текущее состояние инвентаря
+
+| Сервис | .NET baseline | Состояние поимённой сверки |
+|---|---|---|
+| AccessControl | Domain 40/40 PASS; API Fact 1/1 PASS через прямой runner | Матрица assertions ещё не завершена |
+| Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | Матрица assertions ещё не завершена |
+| Board | Baseline ещё не выполнен | Не начато |
+| Messages/legacy consumers | Исходные suites требуют отдельной сверки | Не завершено |
+
+Матрица пополняется на каждом implementation slice, а финальный отчёт создаётся после Board и миграции потребителей. До этого все строки считаются незавершёнными, даже если соответствующие Rust suites уже зелёные.

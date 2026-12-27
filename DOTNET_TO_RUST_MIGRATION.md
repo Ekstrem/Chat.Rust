@@ -191,6 +191,7 @@ HTTP `AccessController`:
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
+- [ ] **TC-FULL Test Case Parity:** поимённая матрица каждого .NET Fact/Theory data row → Rust test → assertions и фактический receipt. Ноль Missing/Unreviewed/Unexecuted; любые исключения имеют отдельное approved решение. Равенство числа тестов не засчитывается. Журнал — `docs/TEST_CASE_PARITY.md`.
 - [ ] Все внешние dev/prod приёмки и вывод legacy выполнены по отдельным полномочиям и квитанциям.
 
 ## 9. Ближайший исполняемый шаг
