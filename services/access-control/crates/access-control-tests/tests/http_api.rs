@@ -220,6 +220,7 @@ async fn wait_delegation(app: &Router, token: &str) -> Value {
 async fn auth_grant_revoke_retry_metrics_and_throttle_work_over_real_postgres() {
     let (app, pool) = app().await;
     assert_eq!(get(&app, "/hc", None).await.0, StatusCode::OK);
+    assert_eq!(get(&app, "/health", None).await.0, StatusCode::OK);
     let metrics = get(&app, "/metrics", None).await;
     assert_eq!(metrics.0, StatusCode::OK);
     assert!(metrics.2.contains("chat-access"));

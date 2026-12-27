@@ -192,7 +192,7 @@ HTTP `AccessController`:
 Начать **AC-10** упаковку и проверку поставляемого артефакта:
 
 1. Добавить CI для отдельного AccessControl workspace с закреплённым DTF и явными PostgreSQL suites.
-2. Собрать OCI Linux/ARM64 с labels исходных SHA, проверить layers и manifest digest без подмены config imageID.
+2. Собрать OCI Linux/AMD64 с labels исходных SHA, проверить layers и manifest digest без подмены config imageID. Для новых Rust-сервисов использовать порт 8080 и оба liveness routes `/hc` и `/health`.
 3. Приложить runbook dev smoke/rollback. Внешняя dev/prod выкладка остаётся отдельной задачей и не выполняется этим этапом.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

@@ -14,6 +14,7 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--dtf-revision", required=True)
+    parser.add_argument("--platform", default="linux/amd64")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     with tarfile.open(args.archive, "r:*") as archive:
@@ -46,15 +47,15 @@ def main():
                 if descriptor["mediaType"] != "application/vnd.oci.image.manifest.v1+json":
                     continue
                 platform = descriptor.get("platform", {})
-                if platform and (platform.get("os"), platform.get("architecture")) != ("linux", "arm64"):
+                if platform and (platform.get("os"), platform.get("architecture")) != tuple(args.platform.split("/", 1)):
                     continue
                 manifest = blob(descriptor)
                 config = blob(manifest["config"])
-                if (config.get("os"), config.get("architecture")) == ("linux", "arm64"):
+                if (config.get("os"), config.get("architecture")) == tuple(args.platform.split("/", 1)):
                     candidates.append((descriptor, manifest, config))
 
         walk(json.loads(top))
-        assert len(candidates) == 1, "expected exactly one linux/arm64 image"
+        assert len(candidates) == 1, f"expected exactly one {args.platform} image"
         descriptor, manifest, config = candidates[0]
         labels = config.get("config", {}).get("Labels", {})
         assert labels.get("org.opencontainers.image.revision") == args.revision
@@ -63,7 +64,7 @@ def main():
             blob(layer)
         receipt = {
             "scope": "OCI archive integrity and declared provenance; not registry or runtime evidence",
-            "platform": "linux/arm64",
+            "platform": args.platform,
             "manifestDigest": descriptor["digest"],
             "configDigest": manifest["config"]["digest"],
             "layoutIndexDigest": "sha256:" + hashlib.sha256(top).hexdigest(),

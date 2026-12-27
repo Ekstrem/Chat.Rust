@@ -14,7 +14,7 @@ LABEL org.opencontainers.image.title="Chat AccessControl" \
       io.digitfactory.libraries.revision="${DTF_REVISION}"
 COPY --from=build /workspace/services/access-control/target/release/access-control-api /usr/local/bin/access-control-api
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-ENV PORT=8092
-EXPOSE 8092
+ENV PORT=8080
+EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/access-control-api"]

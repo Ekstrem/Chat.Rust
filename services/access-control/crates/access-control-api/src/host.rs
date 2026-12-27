@@ -83,6 +83,10 @@ pub fn build_app(
         .route("/access/can-write", get(can_write))
         .route("/access/can-read", get(can_read))
         .route("/hc", get(|| async { "ok" }))
+        .route(
+            "/health",
+            get(|| async { Json(serde_json::json!({"status":"ok"})) }),
+        )
         .with_state(state);
     let scrape = Router::new()
         .route("/metrics", get(AccessMetrics::scrape))

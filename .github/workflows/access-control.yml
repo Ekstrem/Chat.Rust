@@ -156,23 +156,23 @@ jobs:
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
       - uses: docker/setup-buildx-action@v3
-      - name: Build ARM64 OCI archive
+      - name: Build AMD64 OCI archive
         run: >-
-          docker buildx build --platform linux/arm64
+          docker buildx build --platform linux/amd64
           --build-context dtf-libs=./DigiTFactory.Rust.Libraries
           --file services/access-control/Dockerfile
           --label org.opencontainers.image.revision=${{ github.sha }}
           --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          --output type=oci,dest=artifacts/access-control-arm64.oci.tar .
+          --output type=oci,dest=artifacts/access-control-amd64.oci.tar .
       - name: Verify OCI manifest and layers
         run: >-
-          python3 tools/verify_oci_image.py artifacts/access-control-arm64.oci.tar
+          python3 tools/verify_oci_image.py artifacts/access-control-amd64.oci.tar
           --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
           --out artifacts/oci-receipt.json
       - uses: actions/upload-artifact@v4
         with:
-          name: access-control-arm64-oci
+          name: access-control-amd64-oci
           path: |
-            artifacts/access-control-arm64.oci.tar
+            artifacts/access-control-amd64.oci.tar
             artifacts/oci-receipt.json
           if-no-files-found: error

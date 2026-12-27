@@ -85,7 +85,7 @@ For authenticated Budget CQRS, omit `CHAT_ALLOW_ANONYMOUS=true` or set
 (or `Jwt__SigningKey`), the machine bearer via `CHAT_ACCESS_CONTROL_TOKEN`
 (or `Services__AccessControlToken`), and the upstream URL via
 `CHAT_ACCESS_CONTROL_URL` (or `Services__AccessControl`, default
-`http://127.0.0.1:8092/`). `AuthMode=optional` has the same behavior for Messages:
+`http://127.0.0.1:8080/`). `AuthMode=optional` has the same behavior for Messages:
 only health and metrics routes are anonymous; registration belongs to another service.
 Untrusted `x-chat-*` identity headers are ignored in Budget CQRS. Use a separate
 bypass run to compare against the original bypass benchmark.

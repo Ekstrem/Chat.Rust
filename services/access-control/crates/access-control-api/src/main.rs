@@ -11,7 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let services = build_services(command_pool, read_pool).await?;
     let app = build_app(services.clone(), auth.clone())?;
-    let port = std::env::var("PORT").unwrap_or_else(|_| "8092".to_owned());
+    let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_owned());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     if let Ok(grpc_port) = std::env::var("CHAT_ACCESS_CONTROL_GRPC_PORT") {
         let grpc_listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{grpc_port}")).await?;
