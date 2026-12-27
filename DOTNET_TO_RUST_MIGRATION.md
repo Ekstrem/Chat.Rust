@@ -106,7 +106,7 @@ HTTP `AccessController`:
 - [x] **AC-05 Storage:** PostgreSQL Event Store, обе Read Models, атомарная agent_access+audit projection, replay/Rebuild, .NET row compatibility, correlation/version idempotency и exact subject/target/topic queries. Отдельные тесты: duplicate/out-of-order и audit-only loss после частичной проекции.
 - [x] **AC-06 HTTP:** все 11 routes, DTO/defaults/errors, numeric enum JSON, self/service/LM/EX/manager authorization, `/hc` и метрики без раскрытия субъектов; не добавлять не найденные в baseline routes.
 - [x] **AC-07 gRPC:** Tonic server `AccessVerdicts`, проверка machine identity, optional fields, topic/counter/time semantics, non-OK для caller errors, ограниченный payload/timeout.
-- [ ] **AC-08 Parity:** двухпроцессный .NET/Rust harness на чистой PostgreSQL; одинаковые allow/deny/reason/escalation по HTTP и gRPC, delayed projection и revoke с учётом фактической асинхронности. Штатный Messages не передаёт topic/counters, поэтому delegation/throttle дополнительно проверяются прямыми доверенными verdict-запросами.
+- [x] **AC-08 Parity:** двухпроцессный .NET/Rust harness на чистой PostgreSQL; одинаковые allow/deny/reason/escalation по HTTP и gRPC, delayed projection и revoke с учётом фактической асинхронности. Штатный Messages не передаёт topic/counters, поэтому delegation/throttle дополнительно проверяются прямыми доверенными verdict-запросами.
 - [ ] **AC-09 Messages E2E:** реальный Rust Messages + Rust AccessControl + PostgreSQL. Разрешение даёт одну запись; policy deny, caller auth errors, timeout, unavailable и missing/invalid reply не создают Event Store/journal записей и не вызывают HTTP fallback в gRPC-профиле.
 - [ ] **AC-10 Artifact:** Cargo/PG gates, CI, OCI manifest digest, runbook dev smoke и rollback; внешняя приёмка остаётся отдельным пунктом.
 
@@ -180,6 +180,7 @@ HTTP `AccessController`:
 - [x] AC-05 Storage: PostgreSQL Event Store/Read Models/atomic projection и migrations реализованы; три explicit PG suites PASS, .NET replay Rust event PASS. Следующий этап — HTTP AC-06.
 - [x] AC-06 HTTP: application provider/commands/queries и все 11 routes реализованы, JWT/metrics/executable добавлены; два standalone PostgreSQL HTTP suites PASS, полные Cargo gates AccessControl и Messages PASS. Следующий этап — gRPC AC-07.
 - [x] AC-07 gRPC: точный proto blob подтверждён, Tonic server и opt-in listener реализованы; реальный gRPC/HTTP parity test PASS, полные Cargo gates AccessControl и Messages PASS. Следующий этап — .NET differential AC-08.
+- [x] AC-08 Parity: реальные .NET/Rust процессы совпали по 22 HTTP scenarios и счётчикам БД (`8|1|2`); исправлены RFC 9110 ProblemDetails 403/404. Полные Cargo gates PASS. Следующий этап — Rust Messages E2E AC-09.
 - [ ] AccessControl implementation завершён по AC-01…AC-10.
 - [ ] Agents implementation завершён по AG-01…AG-09.
 - [ ] Board implementation завершён по BD-01…BD-08.
@@ -187,10 +188,10 @@ HTTP `AccessController`:
 
 ## 9. Ближайший исполняемый шаг
 
-Начать **AC-08** двухпроцессный .NET↔Rust differential на отдельных PostgreSQL fixtures:
+Начать **AC-09** сквозную проверку Rust Messages + Rust AccessControl на отдельной PostgreSQL:
 
-1. Сравнить все 11 HTTP routes и Verdict HTTP/gRPC на одинаковых fixtures: JSON/null/numeric enum, status codes, allow/deny/reason/escalation и async projection.
-2. Приложить SHA обоих процессов и доказательство отсутствия незаявленных отличий; draft-отличия перечислить отдельно, не скрыть их.
-3. Затем AC-09: Rust Messages + Rust AccessControl. Allow создаёт одну запись, отказы/сбои — ноль Event Store/journal и ноль HTTP fallback.
+1. Запустить реальный Rust Messages с machine bearer и Rust AccessControl по HTTP и gRPC. Allow должен дать ровно одну запись в Event Store и журнал.
+2. Проверить policy deny, caller errors, timeout/unavailable и invalid replies: ноль новых записей, ноль per-request HTTP fallback.
+3. Приложить SHA обоих сервисов, счётчики и fail-closed квитанцию; только после неё переходить к CI/OCI AC-10.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

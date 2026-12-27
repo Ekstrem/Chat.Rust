@@ -324,7 +324,7 @@ async fn rights(
         .await
     {
         Ok(Some(view)) => Json(view).into_response(),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Ok(None) => not_found(),
         Err(error) => internal(error),
     }
 }
@@ -473,7 +473,32 @@ fn map_throttle(request: ThrottleRequest) -> Throttle {
 }
 
 fn forbidden() -> Response {
-    StatusCode::FORBIDDEN.into_response()
+    problem_details(StatusCode::FORBIDDEN, "Forbidden", "15.5.4")
+}
+
+fn not_found() -> Response {
+    problem_details(StatusCode::NOT_FOUND, "Not Found", "15.5.5")
+}
+
+fn problem_details(status: StatusCode, title: &str, section: &str) -> Response {
+    let trace = format!(
+        "00-{}-{}-00",
+        uuid::Uuid::new_v4().simple(),
+        &uuid::Uuid::new_v4().simple().to_string()[..16]
+    );
+    let mut response = Json(serde_json::json!({
+        "type": format!("https://tools.ietf.org/html/rfc9110#section-{section}"),
+        "title": title,
+        "status": status.as_u16(),
+        "traceId": trace,
+    }))
+    .into_response();
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/problem+json"),
+    );
+    response
 }
 
 fn bad_request_text(message: &str) -> Response {

@@ -1,4 +1,4 @@
-# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07
+# AccessControl — статус AC-03/AC-04/AC-05/AC-06/AC-07/AC-08
 
 ## Проверено на текущем дереве
 
@@ -43,4 +43,15 @@
 
 ## Ещё не готово
 
-Двухпроцессный .NET↔Rust differential, Messages E2E, CI/OCI и любая dev/prod приёмка. HTTP/gRPC реализованы и проверены локально, внешняя приёмка не выполнялась.
+## Двухпроцессный .NET↔Rust differential AC-08
+
+- Реальные `AccessControl.Api.dll` и `access-control-api.exe` запущены на разных loopback ports и изолированных PostgreSQL fixtures.
+- Все 22 HTTP scenarios совпали: 11 routes, 401/403/404, grant/revoke read/write, correlation retry, throttle, delegation/AC2, managers и async revoke.
+- Итоговые счётчики совпали: `DomainEvents=8`, `agent_access=1`, `delegation_audit=2` у обеих реализаций.
+- Во время сверки исправлены реальные HTTP-отличия Rust: добавлены RFC 9110 ProblemDetails для 403/404 с `application/problem+json` и динамическим traceId.
+- `tools/compare_access_control.py` сохраняет машинную квитанцию и завершается ненулевым кодом при первом расхождении. `golden/differential-results.json` содержит PASS.
+- .NET gRPC endpoint в baseline отсутствует, поэтому квитанция не утверждает .NET gRPC server parity; Rust gRPC↔HTTP parity уже проверен отдельно в AC-07.
+
+## Ещё не готово
+
+Rust Messages E2E, CI/OCI и любая dev/prod приёмка. .NET↔Rust HTTP differential выполнен локально, внешняя приёмка не выполнялась.

@@ -1,0 +1,210 @@
+{
+  "result": "pass",
+  "scope": "real .NET and Rust AccessControl HTTP on isolated PostgreSQL; no gRPC server exists in .NET baseline",
+  "cases": [
+    {
+      "name": "health",
+      "method": "GET",
+      "path": "/hc",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "anonymous-rights-401",
+      "method": "GET",
+      "path": "/access/rights?product=Chat&role=%40BE",
+      "dotnetStatus": 401,
+      "rustStatus": 401,
+      "match": true
+    },
+    {
+      "name": "wrong-role-403",
+      "method": "GET",
+      "path": "/access/rights?product=Chat&role=%40BE",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "service-missing-404",
+      "method": "GET",
+      "path": "/access/rights?product=Chat&role=%40BE",
+      "dotnetStatus": 404,
+      "rustStatus": 404,
+      "match": true
+    },
+    {
+      "name": "grant-write",
+      "method": "POST",
+      "path": "/access/write/grant",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "grant-write-correlation-retry",
+      "method": "POST",
+      "path": "/access/write/grant",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "grant-forbidden",
+      "method": "POST",
+      "path": "/access/write/grant",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "rights",
+      "method": "GET",
+      "path": "/access/rights?product=Chat&role=%40BE",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "can-write-allow",
+      "method": "GET",
+      "path": "/access/can-write?product=Chat&role=%40BE&target=%40TE%40XDiary",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "can-write-throttle",
+      "method": "GET",
+      "path": "/access/can-write?product=Chat&role=%40BE&target=%40TE%40XDiary&currentWindowCount=2&now=2000",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-write",
+      "method": "POST",
+      "path": "/access/write/revoke",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-write-async",
+      "match": true
+    },
+    {
+      "name": "grant-read",
+      "method": "POST",
+      "path": "/access/read/grant",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "can-read-allow",
+      "method": "GET",
+      "path": "/access/can-read?product=Chat&role=%40BE&target=XDiary",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-read",
+      "method": "POST",
+      "path": "/access/read/revoke",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-read-async",
+      "match": true
+    },
+    {
+      "name": "delegate-ac2-denied",
+      "method": "POST",
+      "path": "/access/delegations",
+      "dotnetStatus": 400,
+      "rustStatus": 400,
+      "match": true
+    },
+    {
+      "name": "delegate",
+      "method": "POST",
+      "path": "/access/delegations",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "delegations",
+      "method": "GET",
+      "path": "/access/delegations?product=Chat&role=%40BE",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "can-write-delegation",
+      "method": "GET",
+      "path": "/access/can-write?product=Chat&role=%40BE&target=%40AR%40Chat&topicKind=1&topicId=A-1&topicProduct=Chat&now=2000",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-delegation",
+      "method": "POST",
+      "path": "/access/delegations/revoke",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "revoke-delegation-missing",
+      "method": "POST",
+      "path": "/access/delegations/revoke",
+      "dotnetStatus": 400,
+      "rustStatus": 400,
+      "match": true
+    },
+    {
+      "name": "managers-forbidden",
+      "method": "POST",
+      "path": "/access/managers",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "managers-owner",
+      "method": "POST",
+      "path": "/access/managers",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "grant-by-explicit-manager",
+      "method": "POST",
+      "path": "/access/write/grant",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "audit-route-absent",
+      "method": "GET",
+      "path": "/access/audit?product=Chat&role=%40BE",
+      "dotnetStatus": 404,
+      "rustStatus": 404,
+      "match": true
+    }
+  ],
+  "databaseCounts": {
+    "dotnet": "8|1|2",
+    "rust": "8|1|2"
+  }
+}
