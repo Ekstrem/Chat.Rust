@@ -24,6 +24,9 @@ tokio-stream = { version = "0.1", features = ["net"] }
 tonic = { version = "0.13.1", default-features = false, features = ["router", "transport", "codegen", "prost", "tls-native-roots", "tls-ring"] }
 uuid.workspace = true
 axum = "0.8"
+bytes = "1"
+h2 = "0.4"
 http-body-util = "0.1"
 jsonwebtoken = { version = "9.3", default-features = false }
+prost = "0.13"
 tower = { version = "0.5", features = ["util"] }

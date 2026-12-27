@@ -97,3 +97,13 @@
 - Поимённый test audit: Domain **21/21 cases Mapped**, Missing=0; Integration **3/12 Mapped**, 9 Unreviewed с конкретными пробелами. TC-FULL не заявляется.
 
 Квитанции: `golden/differential-results.json`, `golden/artifact-results.json`, `test-case-parity.md`. Dev/prod не менялся.
+
+## Полный перенос исходных test cases AG-TC
+
+- Поимённая матрица завершена: **33/33 covered** (21 Domain + 12 Integration) = 32 Mapped + 1 owner-approved exclusion.
+- Missing = Unreviewed = Unexecuted = **0**. Exclusion относится только к .NET CLR `process_runtime_dotnet_gc`; фиктивная Rust GC metric не создаётся.
+- Service/CPU/memory/HTTP metrics перенесены с реальными OS process values; CPU — counter, memory — gauge.
+- Перенесены все HTTP/list/reservation/registry/SSE/SessionBindings и gRPC raw-wire/disabled/Production assertions, включая actual HTTP/2 trailers и grpc-status 0/5/16/7.
+- Финальный regression: **15/15 PG suites** (6 HTTP + 1 gRPC + 5 storage + 3 resilience), **42/42 differential**, полные Cargo gates Agents/AccessControl/Messages PASS.
+
+Машинные доказательства: `golden/test-parity-results.json`, `golden/test-parity-differential.json`, `test-case-parity.md`. Это Agents TC parity, не глобальный TC-FULL остальных сервисов.

@@ -20,6 +20,7 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
+use prost::Message;
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use tokio::task::JoinHandle;
@@ -124,6 +125,59 @@ async fn wait_http_current(app: &Router, service: &str) -> Value {
     .unwrap()
 }
 
+async fn assert_wire_status(port: u16, role: &str, token: Option<&str>, expected: &str) {
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let (client, connection) = h2::client::handshake(tcp).await.unwrap();
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    let client = client;
+    let mut client = client.ready().await.unwrap();
+    let payload = CurrentSessionRequest {
+        product: "Chat".into(),
+        role: role.into(),
+    }
+    .encode_to_vec();
+    let mut frame = Vec::with_capacity(payload.len() + 5);
+    frame.push(0);
+    frame.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    frame.extend_from_slice(&payload);
+    let mut builder = HttpRequest::post(format!(
+        "http://127.0.0.1:{port}/chat.agents.v1.AgentsQueryService/CurrentSession"
+    ))
+    .header(header::CONTENT_TYPE, "application/grpc")
+    .header("te", "trailers");
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    let (response, mut send) = client
+        .send_request(builder.body(()).unwrap(), false)
+        .unwrap();
+    send.send_data(bytes::Bytes::from(frame), true).unwrap();
+    let response = response.await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("application/grpc"));
+    let initial = response
+        .headers()
+        .get("grpc-status")
+        .map(|value| value.to_str().unwrap().to_owned());
+    let mut body = response.into_body();
+    while let Some(data) = body.data().await {
+        data.unwrap();
+    }
+    let trailers = body.trailers().await.unwrap();
+    let trailer_status = trailers
+        .as_ref()
+        .and_then(|headers| headers.get("grpc-status"))
+        .map(|value| value.to_str().unwrap().to_owned());
+    assert_eq!(trailer_status.or(initial).as_deref(), Some(expected));
+}
+
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn grpc_http_parity_statuses_and_disabled_endpoint_use_real_tonic_transport() {
@@ -187,6 +241,20 @@ async fn grpc_http_parity_statuses_and_disabled_endpoint_use_real_tonic_transpor
         Code::Unauthenticated
     );
     for role in ["@GP", "@missing"] {
+        let rest = app
+            .clone()
+            .oneshot(
+                HttpRequest::get(format!(
+                    "/agents/current-session?product=Chat&role={}",
+                    role.replace('@', "%40")
+                ))
+                .header(header::AUTHORIZATION, format!("Bearer {agent}"))
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rest.status(), StatusCode::FORBIDDEN);
         assert_eq!(
             client
                 .current_session(grpc_request(role, Some(&agent)))
@@ -196,6 +264,31 @@ async fn grpc_http_parity_statuses_and_disabled_endpoint_use_real_tonic_transpor
             Code::PermissionDenied
         );
     }
+
+    assert_wire_status(port, "@GP", Some(&service), "0").await;
+    assert_wire_status(port, "@missing", Some(&service), "5").await;
+    assert_wire_status(port, "@GP", None, "16").await;
+    assert_wire_status(port, "@GP", Some(&agent), "7").await;
+
+    let unauthenticated = app
+        .clone()
+        .oneshot(
+            HttpRequest::post("/chat.agents.v1.AgentsQueryService/CurrentSession")
+                .header(header::CONTENT_TYPE, "application/grpc")
+                .body(Body::from(vec![0, 0, 0, 0, 0]))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+    assert!(!unauthenticated.headers().contains_key("grpc-status"));
+    assert!(unauthenticated
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .trailers()
+        .is_none());
 
     let disabled = app
         .clone()
@@ -210,5 +303,12 @@ async fn grpc_http_parity_statuses_and_disabled_endpoint_use_real_tonic_transpor
         .unwrap();
     assert_eq!(disabled.status(), StatusCode::NOT_FOUND);
     assert!(!disabled.headers().contains_key("grpc-status"));
+    assert!(disabled
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .trailers()
+        .is_none());
     server.abort();
 }

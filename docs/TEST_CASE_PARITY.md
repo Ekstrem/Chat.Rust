@@ -31,7 +31,7 @@
 | Сервис | .NET baseline | Состояние поимённой сверки |
 |---|---|---|
 | AccessControl | Domain 40/40 PASS; API Fact 1/1 PASS через прямой runner | Матрица assertions ещё не завершена |
-| Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | [Текущая матрица](Discovery/Agents/test-case-parity.md): Domain 21/21 cases Mapped; Integration 3/12 Mapped, 9 Unreviewed, Missing=0. TC-FULL ещё не завершён |
+| Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | [Завершённая матрица](Discovery/Agents/test-case-parity.md): **33/33 covered** = 32 Mapped + 1 owner-approved .NET-only GC exclusion; Missing=Unreviewed=Unexecuted=0. 15/15 PG + 42/42 differential PASS |
 | Board | Baseline ещё не выполнен | Не начато |
 | Messages/legacy consumers | Исходные suites требуют отдельной сверки | Не завершено |
 

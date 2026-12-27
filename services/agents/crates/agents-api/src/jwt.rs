@@ -99,18 +99,21 @@ impl JwtVerifier {
         if claims.nbf.is_some_and(|nbf| nbf > claims.exp) {
             return None;
         }
-        let product = claims.product.and_then(ClaimString::first)?;
-        let role = claims
-            .role
-            .and_then(ClaimString::first)
-            .or_else(|| claims.name_identifier.and_then(ClaimString::first))?;
-        if product.trim().is_empty() || role.trim().is_empty() {
-            return None;
-        }
         let is_service = claims
             .kind
             .and_then(ClaimString::first)
             .is_some_and(|kind| kind.eq_ignore_ascii_case("service"));
+        let product = claims
+            .product
+            .and_then(ClaimString::first)
+            .unwrap_or_default();
+        let role = claims
+            .role
+            .and_then(ClaimString::first)
+            .or_else(|| claims.name_identifier.and_then(ClaimString::first))?;
+        if role.trim().is_empty() || (!is_service && product.trim().is_empty()) {
+            return None;
+        }
         Some(AgentsIdentity {
             product,
             role,

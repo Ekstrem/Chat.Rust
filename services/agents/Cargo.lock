@@ -16,6 +16,7 @@ dependencies = [
  "dtf-seedworks",
  "http-body-util",
  "jsonwebtoken",
+ "libc",
  "prometheus",
  "prost",
  "prost-build",
@@ -30,6 +31,7 @@ dependencies = [
  "tower",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -105,11 +107,14 @@ dependencies = [
  "agents-internal-contracts",
  "agents-storage",
  "axum",
+ "bytes",
  "chrono",
  "dtf-commandrepo-postgres",
  "dtf-seedworks",
+ "h2",
  "http-body-util",
  "jsonwebtoken",
+ "prost",
  "serde",
  "serde_json",
  "sqlx",

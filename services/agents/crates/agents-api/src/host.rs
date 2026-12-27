@@ -57,6 +57,10 @@ pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, Re
         .route("/agents", get(list))
         .route("/agents/session-bindings", get(session_bindings))
         .route("/notifications/stream", get(notifications))
+        .route(
+            "/chat.agents.v1.AgentsQueryService/CurrentSession",
+            post(disabled_grpc),
+        )
         .route("/hc", get(|| async { "ok" }))
         .route(
             "/health",
@@ -70,6 +74,14 @@ pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, Re
         metrics,
         AgentsMetrics::observe_http,
     )))
+}
+
+async fn disabled_grpc(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.auth.identify(&headers).is_none() {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 async fn notifications(
