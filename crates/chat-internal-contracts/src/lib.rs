@@ -15,15 +15,20 @@ pub fn deterministic_id(parts: &[&str]) -> Uuid {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddresseeView {
+    #[serde(alias = "Product")] // .NET legacy read-model rows (PascalCase) — приём обоих регистров
     pub product: String,
+    #[serde(alias = "Role")]
     pub role: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadReceiptView {
+    #[serde(alias = "Product")] // .NET legacy read-model rows (PascalCase)
     pub product: String,
+    #[serde(alias = "Role")]
     pub role: String,
+    #[serde(alias = "Moment")]
     pub moment: i64,
 }
 
@@ -152,5 +157,32 @@ impl From<MessageReadModel> for MessageView {
             extended_fields: row.extended_fields,
             read_receipts: row.read_receipts,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_dotnet_pascal_case_without_changing_camel_case_output() {
+        let target: AddresseeView =
+            serde_json::from_str(r#"{"Product":"Chat","Role":"@BE"}"#).unwrap();
+        assert_eq!(target.product, "Chat");
+        assert_eq!(target.role, "@BE");
+        let camel: AddresseeView =
+            serde_json::from_str(r#"{"product":"XDiary","role":"@LM"}"#).unwrap();
+        assert_eq!(camel.product, "XDiary");
+        let receipt: ReadReceiptView =
+            serde_json::from_str(r#"{"Product":"Chat","Role":"@BE","Moment":1765000001000}"#)
+                .unwrap();
+        assert_eq!(receipt.moment, 1_765_000_001_000);
+        let encoded = serde_json::to_string(&receipt).unwrap();
+        assert!(encoded.contains("\"product\":\"Chat\""));
+        assert!(encoded.contains("\"role\":\"@BE\""));
+        assert!(encoded.contains("\"moment\":1765000001000"));
+        assert!(!encoded.contains("\"Product\""));
+        assert!(!encoded.contains("\"Role\""));
+        assert!(!encoded.contains("\"Moment\""));
     }
 }
