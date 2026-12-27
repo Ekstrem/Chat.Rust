@@ -18,3 +18,17 @@
 - `traceability.md` связывает routes/Git/config/parser/publisher/SQL с исходными и будущими acceptance oracles.
 - `test-case-parity.md` содержит все 12 Type.Method / 15 cases без пропусков и дополнительные gaps. Rust IDs предложены, текущий статус каждого — Missing.
 - Board-first, write API, auto-onboard и внешняя эксплуатационная приёмка не заявляются.
+
+## BoardDb Storage BD-03
+
+- Создан отдельный projection-only `services/board` workspace: contracts, storage и tests. Aggregate/Event Store отсутствуют.
+- Перенесены физические `board_sync`, `board_generation`, `board_card` и exact .NET advisory project key `SHA256("board:"+product)`.
+- Publisher реализует observed-generation fence, epoch/rules conflict, optional HEAD guard, full generation + ActiveGeneration одной транзакцией и unchanged no-op.
+- Reads используют Repeatable Read, unbuilt/empty/fresh/stale semantics, list/detail DTO, total до cursor и keyset pages.
+- Cursor codec byte-compatible с .NET: PascalCase escaped JSON + HMAC-SHA256 base64url; golden строка совпала полностью.
+
+## Доказательства BD-03
+
+- **3/3 PostgreSQL suites PASS**: atomic publication/read, failure/stale/epoch/rules, superseded worker.
+- Golden cursor encode/decode/tamper PASS; cross-product/subject cursor и limit/status validation проверены.
+- Квитанция — `golden/storage-results.json`. Git reader/poller и HTTP API ещё не реализованы.
