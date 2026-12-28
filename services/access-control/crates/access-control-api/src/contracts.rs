@@ -65,13 +65,44 @@ pub struct VerdictRequest {
     pub product: String,
     pub role: String,
     pub target: String,
+    pub consistency: Option<String>,
     pub topic_kind: Option<TopicKind>,
     pub topic_id: Option<String>,
     pub topic_product: Option<String>,
     #[serde(default)]
-    pub current_hour_count: i32,
+    pub current_hour_count: Option<i32>,
     #[serde(default)]
-    pub current_window_count: i32,
+    pub current_window_count: Option<i32>,
     #[serde(default)]
-    pub now: i64,
+    pub now: Option<i64>,
+}
+
+impl VerdictRequest {
+    pub fn has_recipient_preflight_extras(&self) -> bool {
+        self.topic_kind.is_some()
+            || self.topic_id.is_some()
+            || self.topic_product.is_some()
+            || self.current_hour_count.is_some()
+            || self.current_window_count.is_some()
+            || self.now.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipient_preflight_rejects_caller_timing_topics_and_counters() {
+        let mut request = VerdictRequest::default();
+        assert!(!request.has_recipient_preflight_extras());
+        request.now = Some(0);
+        assert!(request.has_recipient_preflight_extras());
+        request.now = None;
+        request.current_hour_count = Some(0);
+        assert!(request.has_recipient_preflight_extras());
+        request.current_hour_count = None;
+        request.topic_id = Some(String::new());
+        assert!(request.has_recipient_preflight_extras());
+    }
 }

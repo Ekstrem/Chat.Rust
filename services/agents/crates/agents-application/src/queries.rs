@@ -1,6 +1,9 @@
 use agents_internal_contracts::{AgentReadModel, AgentView, SessionView};
 use agents_storage::PostgresAgentsReadStore;
+use async_trait::async_trait;
 use dtf_seedworks::RepositoryError;
+
+use crate::{RecipientRegistry, SenderIdentity};
 
 #[derive(Clone)]
 pub struct AgentQueries {
@@ -60,6 +63,46 @@ impl AgentQueries {
             .filter_map(session_view)
             .collect())
     }
+
+    pub async fn recipient_state(
+        &self,
+        product: &str,
+        role: &str,
+    ) -> Result<Option<AgentReadModel>, RepositoryError> {
+        self.read_store.recipient_state(product, role).await
+    }
+
+    pub async fn has_registered_excluding_sender(
+        &self,
+        product: &str,
+        sender: &SenderIdentity,
+    ) -> Result<bool, RepositoryError> {
+        self.read_store
+            .has_registered_excluding_sender(product, &sender.product, &sender.role)
+            .await
+    }
+}
+
+#[async_trait]
+impl RecipientRegistry for AgentQueries {
+    async fn recipient_state(
+        &self,
+        product: &str,
+        role: &str,
+    ) -> Result<Option<AgentReadModel>, RepositoryError> {
+        AgentQueries::recipient_state(self, product, role).await
+    }
+
+    async fn has_registered_excluding_sender(
+        &self,
+        product: &str,
+        sender_product: &str,
+        sender_role: &str,
+    ) -> Result<bool, RepositoryError> {
+        self.read_store
+            .has_registered_excluding_sender(product, sender_product, sender_role)
+            .await
+    }
 }
 
 fn agent_view(row: AgentReadModel, include_session: bool) -> AgentView {
@@ -89,7 +132,7 @@ fn session_view(row: AgentReadModel) -> Option<SessionView> {
     })
 }
 
-fn is_registered(row: &AgentReadModel) -> bool {
+pub(crate) fn is_registered(row: &AgentReadModel) -> bool {
     row.state == "Bound"
         && row
             .session_id

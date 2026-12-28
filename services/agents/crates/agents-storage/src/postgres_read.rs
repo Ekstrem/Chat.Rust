@@ -8,6 +8,18 @@ const SELECT_AGENT: &str = r#"SELECT
     "Id", "Product", "Role", "SessionId", "RegisteredAt", "State", "Version"
     FROM "ReadModel"."agents""#;
 
+const HAS_REGISTERED_EXCLUDING_SENDER: &str = r#"SELECT EXISTS (
+    SELECT 1 FROM "ReadModel"."agents"
+    WHERE "Product" = $1 AND "State" = 'Bound'
+      AND NULLIF(BTRIM("SessionId"), '') IS NOT NULL
+      AND "RegisteredAt" IS NOT NULL
+      AND NOT (
+          "Product" = $2
+          AND translate("Role", 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz') =
+              translate($3, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz')
+      )
+)"#;
+
 #[derive(Clone)]
 pub struct PostgresAgentsReadStore {
     pool: PgPool,
@@ -53,6 +65,29 @@ impl PostgresAgentsReadStore {
         .await
         .map_err(|error| map_sqlx_error("load Agent by subject", error))?;
         row.map(decode_agent).transpose()
+    }
+
+    pub async fn recipient_state(
+        &self,
+        product: &str,
+        role: &str,
+    ) -> Result<Option<AgentReadModel>, RepositoryError> {
+        self.by_subject(product, role).await
+    }
+
+    pub async fn has_registered_excluding_sender(
+        &self,
+        product: &str,
+        sender_product: &str,
+        sender_role: &str,
+    ) -> Result<bool, RepositoryError> {
+        sqlx::query_scalar(HAS_REGISTERED_EXCLUDING_SENDER)
+            .bind(product)
+            .bind(sender_product)
+            .bind(sender_role)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|error| map_sqlx_error("check registered Agent recipient", error))
     }
 
     pub async fn list(
@@ -151,4 +186,22 @@ fn decode_agent(row: sqlx::postgres::PgRow) -> Result<AgentReadModel, Repository
         state: row.try_get("State").map_err(decode)?,
         version: row.try_get("Version").map_err(decode)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recipient_exists_query_is_targeted_and_read_only() {
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.starts_with("SELECT EXISTS"));
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.contains("\"Product\" = $1"));
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.contains("\"State\" = 'Bound'"));
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.contains("\"RegisteredAt\" IS NOT NULL"));
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.contains("\"Product\" = $2"));
+        assert!(HAS_REGISTERED_EXCLUDING_SENDER.contains("translate($3"));
+        for forbidden in ["INSERT", "UPDATE", "DELETE", "MERGE", "CALL"] {
+            assert!(!HAS_REGISTERED_EXCLUDING_SENDER.contains(forbidden));
+        }
+    }
 }

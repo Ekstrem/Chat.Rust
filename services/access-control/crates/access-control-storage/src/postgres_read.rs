@@ -10,6 +10,9 @@ const SELECT_ACCESS: &str = r#"SELECT
     "Id", "Product", "Role", "WriteTargets", "ReadTargets", "Delegations", "Managers", "Version"
     FROM "ReadModel"."agent_access""#;
 
+const PROJECTED_VERSION: &str = r#"SELECT "Version"
+    FROM "ReadModel"."agent_access" WHERE "Product" = $1 AND "Role" = $2"#;
+
 #[derive(Clone)]
 pub struct PostgresAccessReadStore {
     pool: PgPool,
@@ -57,6 +60,19 @@ impl PostgresAccessReadStore {
         .await
         .map_err(|error| map_sqlx_error("load AgentAccess by subject", error))?;
         row.map(decode_agent_access).transpose()
+    }
+
+    pub async fn projected_version(
+        &self,
+        product: &str,
+        role: &str,
+    ) -> Result<Option<i64>, RepositoryError> {
+        sqlx::query_scalar(PROJECTED_VERSION)
+            .bind(product)
+            .bind(role)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| map_sqlx_error("load AgentAccess projected version", error))
     }
 
     pub async fn list(&self) -> Result<Vec<AgentAccessReadModel>, RepositoryError> {
@@ -218,5 +234,20 @@ impl access_control_application::AccessQueryRepository for PostgresAccessReadSto
 
     async fn list(&self) -> Result<Vec<AgentAccessReadModel>, RepositoryError> {
         PostgresAccessReadStore::list(self).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_version_query_is_scoped_and_read_only() {
+        assert!(PROJECTED_VERSION.starts_with("SELECT \"Version\""));
+        assert!(PROJECTED_VERSION.contains("\"Product\" = $1 AND \"Role\" = $2"));
+        assert!(!PROJECTED_VERSION.contains("WriteTargets"));
+        for forbidden in ["INSERT", "UPDATE", "DELETE", "MERGE", "CALL"] {
+            assert!(!PROJECTED_VERSION.contains(forbidden));
+        }
     }
 }

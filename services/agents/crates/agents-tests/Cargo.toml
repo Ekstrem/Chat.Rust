@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Test-only loopback of the real Rust AccessControl (strong recipient verdict); not a production dependency.
+access-control-api = { path = "../../../access-control/crates/access-control-api" }
 agents-api = { path = "../agents-api" }
 agents-application = { path = "../agents-application" }
 agents-domain = { path = "../agents-domain" }

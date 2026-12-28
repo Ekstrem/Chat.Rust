@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use dtf_seedworks::RepositoryError;
 
 use crate::{evaluate_verdict, AccessControlCommands, VerdictInput};
+use crate::{AgentAccessProjectionConsistency, RecipientCanWriteQuery};
 
 #[async_trait]
 pub trait AccessQueryRepository: Send + Sync {
@@ -119,6 +120,7 @@ impl AccessControlQueries {
 pub struct AccessControlServices {
     pub commands: AccessControlCommands,
     pub queries: AccessControlQueries,
+    pub recipient: RecipientCanWriteQuery,
 }
 
 impl AccessControlServices {
@@ -131,10 +133,16 @@ impl AccessControlServices {
             >,
         >,
         read: Arc<dyn AccessQueryRepository>,
+        consistency: Arc<dyn AgentAccessProjectionConsistency>,
     ) -> Self {
         let queries = AccessControlQueries::new(read);
         let commands = AccessControlCommands::new(provider, repository, queries.clone());
-        Self { commands, queries }
+        let recipient = RecipientCanWriteQuery::new(queries.repository().clone(), consistency);
+        Self {
+            commands,
+            queries,
+            recipient,
+        }
     }
 }
 

@@ -44,6 +44,7 @@ dependencies = [
  "dtf-seedworks",
  "serde",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -100,10 +101,12 @@ name = "access-control-tests"
 version = "0.1.0"
 dependencies = [
  "access-control-api",
+ "access-control-application",
  "access-control-domain",
  "access-control-domain-services",
  "access-control-internal-contracts",
  "access-control-storage",
+ "async-trait",
  "axum",
  "chat-api",
  "chat-storage",

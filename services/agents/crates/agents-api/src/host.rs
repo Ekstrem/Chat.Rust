@@ -1,7 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
 use agents_application::{
-    AgentCommand, AgentServices, DeregisterCommand, RegisterCommand, RemoveCommand,
+    AgentCommand, AgentServices, DeregisterCommand, RecipientAccess, RecipientStatusError,
+    RecipientStatusHandler, RecipientTarget, RegisterCommand, RemoveCommand, SenderIdentity,
+    UnavailableRecipientAccess,
 };
 use agents_domain::AgentsContractMode;
 use agents_storage::{PostgresAgentsStore, RegistryStoredEvent};
@@ -9,7 +11,7 @@ use axum::{
     body::Body,
     extract::{
         rejection::{JsonRejection, QueryRejection},
-        Query, State,
+        Query, RawQuery, State,
     },
     http::{header, HeaderMap, StatusCode},
     middleware,
@@ -20,12 +22,19 @@ use axum::{
 use dtf_seedworks::RepositoryError;
 
 use crate::{
-    AgentCommandRequest, AgentsAuth, AgentsMetrics, ProductQuery, ProductRoleQuery, RegisterRequest,
+    AgentCommandRequest, AgentSenderError, AgentsAuth, AgentsMetrics, ProductQuery,
+    ProductRoleQuery, RegisterRequest,
 };
 
 #[derive(Clone)]
 struct AppState {
     services: AgentServices,
+    auth: AgentsAuth,
+}
+
+#[derive(Clone)]
+struct RecipientAppState {
+    handler: RecipientStatusHandler,
     auth: AgentsAuth,
 }
 
@@ -69,8 +78,20 @@ pub async fn build_services_with_mode(
 }
 
 pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, RepositoryError> {
+    build_app_with_recipient_access(services, auth, Arc::new(UnavailableRecipientAccess))
+}
+
+pub fn build_app_with_recipient_access(
+    services: AgentServices,
+    auth: AgentsAuth,
+    recipient_access: Arc<dyn RecipientAccess>,
+) -> Result<Router, RepositoryError> {
     let metrics =
         AgentsMetrics::new().map_err(|error| RepositoryError::Failure(error.to_string()))?;
+    let recipient = build_recipient_app(
+        RecipientStatusHandler::new(Arc::new(services.queries.clone()), recipient_access),
+        auth.clone(),
+    );
     let state = AppState { services, auth };
     let api = Router::new()
         .route("/agents/register", post(register))
@@ -94,10 +115,48 @@ pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, Re
     let scrape = Router::new()
         .route("/metrics", get(AgentsMetrics::scrape))
         .with_state(metrics.clone());
-    Ok(api.merge(scrape).layer(middleware::from_fn_with_state(
-        metrics,
-        AgentsMetrics::observe_http,
-    )))
+    Ok(api
+        .merge(recipient)
+        .merge(scrape)
+        .layer(middleware::from_fn_with_state(
+            metrics,
+            AgentsMetrics::observe_http,
+        )))
+}
+
+pub fn build_recipient_app(handler: RecipientStatusHandler, auth: AgentsAuth) -> Router {
+    Router::new()
+        .route("/agents/recipient-status", get(recipient_status))
+        .with_state(RecipientAppState { handler, auth })
+}
+
+async fn recipient_status(
+    State(state): State<RecipientAppState>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let sender = match state.auth.identify_sender(&headers) {
+        Ok(sender) => sender,
+        Err(AgentSenderError::Unauthorized) => return StatusCode::UNAUTHORIZED.into_response(),
+        Err(AgentSenderError::Forbidden) => return forbidden(),
+    };
+    let target = match RecipientTarget::parse_query(query.as_deref()) {
+        Ok(target) => target,
+        Err(_) => return bad_request(),
+    };
+    let identity = SenderIdentity {
+        product: sender.product,
+        role: sender.role,
+    };
+    match state
+        .handler
+        .execute(&identity, &target, &sender.bearer)
+        .await
+    {
+        Ok(view) => Json(view).into_response(),
+        Err(RecipientStatusError::Denied) => forbidden(),
+        Err(RecipientStatusError::Unavailable) => service_unavailable(),
+    }
 }
 
 async fn disabled_grpc(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -434,6 +493,18 @@ fn forbidden() -> Response {
 }
 fn not_found() -> Response {
     problem_details(StatusCode::NOT_FOUND, "Not Found", "15.5.5")
+}
+
+fn bad_request() -> Response {
+    problem_details(StatusCode::BAD_REQUEST, "Bad Request", "15.5.1")
+}
+
+fn service_unavailable() -> Response {
+    problem_details(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Service Unavailable",
+        "15.6.6",
+    )
 }
 fn problem_details(status: StatusCode, title: &str, section: &str) -> Response {
     let trace = format!(

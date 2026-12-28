@@ -2,11 +2,17 @@
 
 mod commands;
 mod queries;
+mod recipient_status;
 
 pub use commands::{
     AgentCommand, AgentCommands, DeregisterCommand, RegisterCommand, RemoveCommand,
 };
 pub use queries::AgentQueries;
+pub use recipient_status::{
+    RecipientAccess, RecipientAccessOutcome, RecipientQueryError, RecipientRegistry,
+    RecipientStatusError, RecipientStatusHandler, RecipientTarget, SenderIdentity,
+    UnavailableRecipientAccess,
+};
 
 use std::sync::Arc;
 

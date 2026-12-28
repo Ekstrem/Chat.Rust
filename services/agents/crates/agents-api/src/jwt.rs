@@ -35,6 +35,19 @@ pub struct AgentsIdentity {
     pub bypass: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSender {
+    pub product: String,
+    pub role: String,
+    pub bearer: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSenderError {
+    Unauthorized,
+    Forbidden,
+}
+
 impl AgentsIdentity {
     fn bypass() -> Self {
         Self {
@@ -71,6 +84,25 @@ impl AgentsAuth {
             Self::Bypass => Some(AgentsIdentity::bypass()),
             Self::Required(verifier) | Self::Optional(verifier) => verifier.identify(headers),
         }
+    }
+
+    pub fn identify_sender(&self, headers: &HeaderMap) -> Result<AgentSender, AgentSenderError> {
+        let identity = self
+            .identify(headers)
+            .filter(|identity| !identity.bypass)
+            .ok_or(AgentSenderError::Unauthorized)?;
+        if identity.is_service {
+            return Err(AgentSenderError::Forbidden);
+        }
+        if identity.product.trim().is_empty() || identity.role.trim().is_empty() {
+            return Err(AgentSenderError::Unauthorized);
+        }
+        let bearer = bearer(headers).ok_or(AgentSenderError::Unauthorized)?;
+        Ok(AgentSender {
+            product: identity.product,
+            role: identity.role,
+            bearer: bearer.to_owned(),
+        })
     }
 }
 
@@ -166,4 +198,117 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         return None;
     }
     Some(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use axum::http::HeaderValue;
+    use jsonwebtoken::{encode, EncodingKey, Header};
+    use serde_json::json;
+
+    use super::*;
+
+    const KEY: &str = "agents-sender-fixture-key-32-bytes-long";
+    const OTHER_KEY: &str = "agents-sender-other-key-32-bytes-long";
+
+    #[test]
+    fn sender_auth_accepts_agent_and_forwards_same_bearer() {
+        let token = token(KEY, Some("XDiary"), Some("@BE"), Some("agent"), 600);
+        let headers = bearer_headers(&token);
+        let sender = AgentsAuth::required(KEY)
+            .unwrap()
+            .identify_sender(&headers)
+            .unwrap();
+        assert_eq!(sender.product, "XDiary");
+        assert_eq!(sender.role, "@BE");
+        assert_eq!(sender.bearer, token);
+    }
+
+    #[test]
+    fn sender_auth_rejects_missing_invalid_expired_and_missing_claims() {
+        let required = AgentsAuth::required(KEY).unwrap();
+        assert_eq!(
+            required.identify_sender(&HeaderMap::new()),
+            Err(AgentSenderError::Unauthorized)
+        );
+        for token in [
+            "invalid".to_owned(),
+            token(OTHER_KEY, Some("Chat"), Some("@BE"), Some("agent"), 600),
+            token(KEY, Some("Chat"), Some("@BE"), Some("agent"), -120),
+            token(KEY, None, Some("@BE"), Some("agent"), 600),
+            token(KEY, Some("Chat"), None, Some("agent"), 600),
+            token(KEY, Some(" "), Some("@BE"), Some("agent"), 600),
+            token(KEY, Some("Chat"), Some(" "), Some("agent"), 600),
+        ] {
+            assert_eq!(
+                required.identify_sender(&bearer_headers(&token)),
+                Err(AgentSenderError::Unauthorized)
+            );
+        }
+        assert_eq!(
+            AgentsAuth::optional(KEY)
+                .unwrap()
+                .identify_sender(&HeaderMap::new()),
+            Err(AgentSenderError::Unauthorized)
+        );
+        assert_eq!(
+            AgentsAuth::Bypass.identify_sender(&HeaderMap::new()),
+            Err(AgentSenderError::Unauthorized)
+        );
+    }
+
+    #[test]
+    fn sender_auth_rejects_service_and_multiple_credentials() {
+        let required = AgentsAuth::required(KEY).unwrap();
+        let service = token(KEY, Some("Chat"), Some("@Messages"), Some("service"), 600);
+        assert_eq!(
+            required.identify_sender(&bearer_headers(&service)),
+            Err(AgentSenderError::Forbidden)
+        );
+        let agent = token(KEY, Some("Chat"), Some("@BE"), Some("agent"), 600);
+        let mut headers = bearer_headers(&agent);
+        headers.append(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {agent}")).unwrap(),
+        );
+        assert_eq!(
+            required.identify_sender(&headers),
+            Err(AgentSenderError::Unauthorized)
+        );
+    }
+
+    fn bearer_headers(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        headers
+    }
+
+    fn token(
+        key: &str,
+        product: Option<&str>,
+        role: Option<&str>,
+        kind: Option<&str>,
+        expires_in: i64,
+    ) -> String {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        // Negative offsets produce already-expired tokens; positive ones stay valid.
+        let exp = now + expires_in;
+        encode(
+            &Header::new(Algorithm::HS256),
+            &json!({
+                "iss":"chat", "aud":"chat", "exp":exp,
+                "product":product, "role":role, "kind":kind,
+            }),
+            &EncodingKey::from_secret(key.as_bytes()),
+        )
+        .unwrap()
+    }
 }

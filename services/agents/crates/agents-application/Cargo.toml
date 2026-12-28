@@ -11,6 +11,11 @@ agents-domain = { path = "../agents-domain" }
 agents-domain-services = { path = "../agents-domain-services" }
 agents-internal-contracts = { path = "../agents-internal-contracts" }
 agents-storage = { path = "../agents-storage" }
+async-trait.workspace = true
 dtf-eventbus-inmemory.workspace = true
 dtf-seedworks.workspace = true
+tokio.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

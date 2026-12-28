@@ -1,9 +1,10 @@
 use agents_api::{
-    build_app, build_services_with_mode,
+    build_app_with_recipient_access, build_services_with_mode,
     grpc::{pilot_port_from_env, serve_grpc},
-    AgentsAuth,
+    AgentsAuth, HttpRecipientAccessClient,
 };
 use agents_domain::AgentsContractMode;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,7 +18,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sqlx::PgPool::connect(&read_url)
     )?;
     let services = build_services_with_mode(command_pool, read_pool, contract_mode).await?;
-    let app = build_app(services.clone(), auth.clone())?;
+    let access_control = std::env::var("Services__AccessControl")?;
+    let recipient_access = HttpRecipientAccessClient::new(&access_control)?;
+    let app = build_app_with_recipient_access(
+        services.clone(),
+        auth.clone(),
+        Arc::new(recipient_access),
+    )?;
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     if let Some(grpc_port) = grpc_port {

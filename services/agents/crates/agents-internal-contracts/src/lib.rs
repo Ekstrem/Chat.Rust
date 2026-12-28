@@ -1,8 +1,12 @@
 //! Agents persistence identity and HTTP-facing DTOs.
 
+mod recipient;
+
 use dtf_seedworks::ReadModel;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+pub use recipient::{BroadcastRecipientStatus, DirectRecipientStatus, RecipientStatus};
 
 pub fn deterministic_id(parts: &[&str]) -> Uuid {
     let digest = md5::compute(parts.join("|").as_bytes());
