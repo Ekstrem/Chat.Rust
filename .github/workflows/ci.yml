@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  DTF_REF: mrd/dtf-53c806b-pinned
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -25,6 +28,13 @@ jobs:
       DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
+      - name: Place pinned DTF at workspace-relative path
+        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -73,8 +83,13 @@ jobs:
     needs: verify
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: ${{ env.DTF_REF }}
+          path: DigiTFactory.Rust.Libraries
       - name: Build image
-        run: docker build -t chat-rust:${{ github.sha }} .
+        run: docker build --build-context dtf-libs=./DigiTFactory.Rust.Libraries -t chat-rust:${{ github.sha }} .
       - name: Smoke test container
         run: |
           docker run -d --name chat-rust -p 18080:8080 -e CHAT_ALLOW_ANONYMOUS=true chat-rust:${{ github.sha }}
