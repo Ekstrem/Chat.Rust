@@ -12,3 +12,6 @@ dtf-seedworks.workspace = true
 md5 = "0.8"
 serde.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

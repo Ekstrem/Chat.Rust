@@ -262,6 +262,7 @@ dependencies = [
  "dtf-seedworks",
  "md5",
  "serde",
+ "serde_json",
  "uuid",
 ]
 

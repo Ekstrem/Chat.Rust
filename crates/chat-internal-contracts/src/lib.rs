@@ -15,15 +15,20 @@ pub fn deterministic_id(parts: &[&str]) -> Uuid {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddresseeView {
+    #[serde(alias = "Product")]
     pub product: String,
+    #[serde(alias = "Role")]
     pub role: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadReceiptView {
+    #[serde(alias = "Product")]
     pub product: String,
+    #[serde(alias = "Role")]
     pub role: String,
+    #[serde(alias = "Moment")]
     pub moment: i64,
 }
 
@@ -152,5 +157,65 @@ impl From<MessageReadModel> for MessageView {
             extended_fields: row.extended_fields,
             read_receipts: row.read_receipts,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AddresseeView, ReadReceiptView};
+
+    #[test]
+    fn addressee_view_deserializes_legacy_pascal_and_existing_camel_case() {
+        let expected = AddresseeView {
+            product: "Chat".into(),
+            role: "@DO".into(),
+        };
+
+        let legacy: AddresseeView =
+            serde_json::from_str(r#"{"Product":"Chat","Role":"@DO"}"#).unwrap();
+        let camel: AddresseeView =
+            serde_json::from_str(r#"{"product":"Chat","role":"@DO"}"#).unwrap();
+
+        assert_eq!(legacy, expected);
+        assert_eq!(camel, expected);
+    }
+
+    #[test]
+    fn read_receipt_view_deserializes_legacy_pascal_and_existing_camel_case() {
+        let expected = ReadReceiptView {
+            product: "Chat".into(),
+            role: "@DO".into(),
+            moment: 123,
+        };
+
+        let legacy: ReadReceiptView =
+            serde_json::from_str(r#"{"Product":"Chat","Role":"@DO","Moment":123}"#).unwrap();
+        let camel: ReadReceiptView =
+            serde_json::from_str(r#"{"product":"Chat","role":"@DO","moment":123}"#).unwrap();
+
+        assert_eq!(legacy, expected);
+        assert_eq!(camel, expected);
+    }
+
+    #[test]
+    fn view_serialization_remains_camel_case() {
+        let addressee = AddresseeView {
+            product: "Chat".into(),
+            role: "@DO".into(),
+        };
+        let receipt = ReadReceiptView {
+            product: "Chat".into(),
+            role: "@DO".into(),
+            moment: 123,
+        };
+
+        assert_eq!(
+            serde_json::to_string(&addressee).unwrap(),
+            r#"{"product":"Chat","role":"@DO"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&receipt).unwrap(),
+            r#"{"product":"Chat","role":"@DO","moment":123}"#
+        );
     }
 }

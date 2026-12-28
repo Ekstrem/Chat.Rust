@@ -1,4 +1,4 @@
-use chat_application::{ChatQueries, ChatQueryRepository};
+use chat_application::{ChatQueries, ChatQueryRepository, SearchQuery};
 use chat_storage::PostgresChatReadStore;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -96,6 +96,56 @@ async fn addressee_and_inbox_backfills_convert_existing_legacy_rows() {
             .await
             .unwrap();
     assert_eq!(orphan_product, "Chat");
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn postgres_legacy_pascal_case_jsonb_decodes_and_serializes_camel_case() {
+    let pool = pool().await;
+    let store = PostgresChatReadStore::new(pool);
+    store.migrate().await.unwrap();
+    let message_id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO "ReadModel"."messages"
+        ("Id","Product","Role","Timestamp","To","Text","Attachments","ReplyTo","ExtendedFields","ReadReceipts","Version","CreatedAt","UpdatedAt")
+        VALUES ($1,'Chat','@BE',1000,'[{"Product":"Chat","Role":"@DO"}]'::jsonb,'legacy PascalCase','[]'::jsonb,NULL,'{}'::jsonb,'[{"Product":"Chat","Role":"@DO","Moment":123}]'::jsonb,1000,'legacy','legacy')"#,
+    )
+    .bind(message_id)
+    .execute(store.pool())
+    .await
+    .unwrap();
+
+    let repository: Arc<dyn ChatQueryRepository> = Arc::new(store);
+    let queries = ChatQueries::new(repository);
+    let found = queries
+        .search(&SearchQuery {
+            text: Some("legacy PascalCase".into()),
+            product: Some("Chat".into()),
+            limit: 1,
+            ..SearchQuery::default()
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, message_id);
+    assert_eq!(found[0].to.len(), 1);
+    assert_eq!(found[0].to[0].product, "Chat");
+    assert_eq!(found[0].to[0].role, "@DO");
+    assert_eq!(found[0].read_receipts.len(), 1);
+    assert_eq!(found[0].read_receipts[0].product, "Chat");
+    assert_eq!(found[0].read_receipts[0].role, "@DO");
+    assert_eq!(found[0].read_receipts[0].moment, 123);
+
+    let json = serde_json::to_value(&found[0]).unwrap();
+    assert_eq!(
+        json["to"][0],
+        serde_json::json!({"product":"Chat","role":"@DO"})
+    );
+    assert_eq!(
+        json["readReceipts"][0],
+        serde_json::json!({"product":"Chat","role":"@DO","moment":123})
+    );
 }
 
 #[tokio::test]
