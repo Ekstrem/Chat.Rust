@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM rust:1.100-bookworm AS build
 WORKDIR /workspace/services/access-control
+# access-control-tests link the real Messages crates for legacy parity.
+# Cargo loads those manifests even for an access-control-api-only release build.
+COPY Cargo.toml Cargo.lock /workspace/
+COPY crates /workspace/crates
 COPY services/access-control/Cargo.toml services/access-control/Cargo.lock ./
 COPY services/access-control/crates ./crates
 COPY --from=dtf-libs . /DigiTFactory.Rust.Libraries
