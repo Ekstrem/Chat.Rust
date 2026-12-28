@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use agents_domain::{AgentAnemicModel, AgentResult, Agents};
 use agents_domain_services::{AggregateCompletion, AggregateProvider};
-use agents_internal_contracts::{agent_id, AgentOperationResult};
+use agents_internal_contracts::{agent_id, AgentOperationResult, AgentRegistrationReceipt};
 use agents_storage::{AgentSessionReservationStore, PostgresAgentsReadStore};
 use dtf_seedworks::{
     AnemicModelRepository, CommandToAggregate, DomainOperationResult, RepositoryError,
@@ -46,6 +46,25 @@ pub enum AgentCommand {
     Remove(RemoveCommand),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRegistrationOutcome {
+    Registered(AgentRegistrationReceipt),
+    Rejected(AgentOperationResult),
+    CorrelationConflict(Uuid),
+    Superseded(Uuid),
+}
+
+impl AgentRegistrationOutcome {
+    fn into_legacy_result(self) -> AgentOperationResult {
+        match self {
+            Self::Registered(receipt) => success(receipt.agent_id, receipt.warnings),
+            Self::Rejected(result) => result,
+            // The pre-credential API historically accepted an early correlation retry.
+            Self::CorrelationConflict(id) | Self::Superseded(id) => success(id, Vec::new()),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct AgentCommands {
     provider: Arc<AggregateProvider>,
@@ -79,16 +98,37 @@ impl AgentCommands {
         }
 
         match command {
-            AgentCommand::Register(request) => self.register(request).await,
+            AgentCommand::Register(request) => self
+                .register_internal(request, false)
+                .await
+                .map(AgentRegistrationOutcome::into_legacy_result),
             AgentCommand::Deregister(request) => self.deregister(request).await,
             AgentCommand::Remove(request) => self.remove(request).await,
         }
     }
 
-    async fn register(
+    /// Registers a mapped session and returns only canonical persisted data.
+    /// Exact session-name mapping is an API transport precondition. Its unique
+    /// (product, role) pair is also the persisted part of that fingerprint.
+    pub async fn register_with_receipt(
         &self,
         request: RegisterCommand,
-    ) -> Result<AgentOperationResult, RepositoryError> {
+    ) -> Result<AgentRegistrationOutcome, RepositoryError> {
+        if let Some(existing) = self
+            .repository
+            .get_by_correlation_token(request.correlation_token)
+            .await?
+        {
+            return self.replay_registration(&request, existing).await;
+        }
+        self.register_internal(request, true).await
+    }
+
+    async fn register_internal(
+        &self,
+        request: RegisterCommand,
+        credential: bool,
+    ) -> Result<AgentRegistrationOutcome, RepositoryError> {
         let id = agent_id(&request.product, &request.role);
         let bound_to_another = self.read_store.list(None).await?.into_iter().any(|row| {
             row.id != id
@@ -96,7 +136,9 @@ impl AgentCommands {
                 && row.session_id.as_deref() == Some(request.session_id.as_str())
         });
         if bound_to_another {
-            return Ok(fail_one(SESSION_CONFLICT));
+            return Ok(AgentRegistrationOutcome::Rejected(fail_one(
+                SESSION_CONFLICT,
+            )));
         }
 
         let reservation = self
@@ -104,14 +146,16 @@ impl AgentCommands {
             .try_reserve(&request.product, &request.role, &request.session_id)
             .await?;
         if !reservation.success {
-            return Ok(fail_one(SESSION_CONFLICT));
+            return Ok(AgentRegistrationOutcome::Rejected(fail_one(
+                SESSION_CONFLICT,
+            )));
         }
 
         let (aggregate, completion) = match self.provider.get_aggregate_with_completion(id).await {
             Ok(value) => value,
             Err(error) => {
                 return self
-                    .recover_register(&request, reservation.previous_session_id, error)
+                    .recover_register(&request, reservation.previous_session_id, error, credential)
                     .await;
             }
         };
@@ -134,6 +178,7 @@ impl AgentCommands {
                     &request,
                     reservation.previous_session_id,
                     RepositoryError::Failure(error.to_string()),
+                    credential,
                 )
                 .await;
         }
@@ -147,9 +192,17 @@ impl AgentCommands {
                     reservation.previous_session_id.as_deref(),
                 )
                 .await?;
-            return Ok(failure(result.reasons().to_vec()));
+            return Ok(AgentRegistrationOutcome::Rejected(failure(
+                result.reasons().to_vec(),
+            )));
         }
-        Ok(success(id, with_warning(&result, warning)))
+        let committed = result.is_publishable();
+        let receipt = registration_receipt(
+            result.business_operation_data().model(),
+            with_warning(&result, warning),
+            committed,
+        )?;
+        Ok(AgentRegistrationOutcome::Registered(receipt))
     }
 
     async fn recover_register(
@@ -157,13 +210,33 @@ impl AgentCommands {
         request: &RegisterCommand,
         previous_session_id: Option<String>,
         error: RepositoryError,
-    ) -> Result<AgentOperationResult, RepositoryError> {
+        credential: bool,
+    ) -> Result<AgentRegistrationOutcome, RepositoryError> {
         if let Some(existing) = self
             .repository
             .get_by_correlation_token(request.correlation_token)
             .await?
         {
-            return Ok(success(existing.id, Vec::new()));
+            let outcome = if credential {
+                self.replay_registration(request, existing).await?
+            } else {
+                AgentRegistrationOutcome::Registered(registration_receipt(
+                    &existing,
+                    Vec::new(),
+                    true,
+                )?)
+            };
+            if !matches!(outcome, AgentRegistrationOutcome::Registered(_)) {
+                self.reservations
+                    .rollback(
+                        &request.product,
+                        &request.role,
+                        &request.session_id,
+                        previous_session_id.as_deref(),
+                    )
+                    .await?;
+            }
+            return Ok(outcome);
         }
         self.reservations
             .rollback(
@@ -174,6 +247,41 @@ impl AgentCommands {
             )
             .await?;
         Err(error)
+    }
+
+    async fn replay_registration(
+        &self,
+        request: &RegisterCommand,
+        original: AgentAnemicModel,
+    ) -> Result<AgentRegistrationOutcome, RepositoryError> {
+        let original_session = original
+            .binding()
+            .map(|binding| binding.session_id.as_str());
+        if original.command_name != "RegisterSession"
+            || original.root.product != request.product
+            || original.root.role != request.role
+            || original_session != Some(request.session_id.as_str())
+        {
+            return Ok(AgentRegistrationOutcome::CorrelationConflict(original.id));
+        }
+
+        let current = self
+            .repository
+            .get_by_id(original.id)
+            .await?
+            .pop()
+            .ok_or(RepositoryError::NotFound(original.id))?;
+        let still_same_session = current.state.is_bound()
+            && current.root == original.root
+            && current.binding().map(|binding| binding.session_id.as_str()) == original_session;
+        if !still_same_session {
+            return Ok(AgentRegistrationOutcome::Superseded(original.id));
+        }
+        Ok(AgentRegistrationOutcome::Registered(registration_receipt(
+            &current,
+            Vec::new(),
+            true,
+        )?))
     }
 
     async fn deregister(
@@ -258,6 +366,28 @@ impl AgentCommands {
         }
         Ok(success(id, with_warning(&result, warning)))
     }
+}
+
+fn registration_receipt(
+    model: &AgentAnemicModel,
+    warnings: Vec<String>,
+    committed: bool,
+) -> Result<AgentRegistrationReceipt, RepositoryError> {
+    let session_id = model
+        .binding()
+        .map(|binding| binding.session_id.clone())
+        .filter(|session_id| model.state.is_bound() && !session_id.trim().is_empty())
+        .ok_or_else(|| {
+            RepositoryError::Failure("persisted registration has no active session".into())
+        })?;
+    Ok(AgentRegistrationReceipt {
+        agent_id: model.id,
+        product: model.root.product.clone(),
+        role: model.root.role.clone(),
+        session_id,
+        warnings,
+        committed,
+    })
 }
 
 fn correlation_token(command: &AgentCommand) -> Uuid {

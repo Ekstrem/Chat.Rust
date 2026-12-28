@@ -1,7 +1,7 @@
 use agents_api::{
-    build_app, build_services_with_mode,
+    build_app_with_session_access, build_services_with_mode,
     grpc::{pilot_port_from_env, serve_grpc},
-    AgentsAuth,
+    AgentsAuth, SessionAccess,
 };
 use agents_domain::AgentsContractMode;
 
@@ -11,13 +11,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command_url = std::env::var("CHAT_POSTGRES_URL")?;
     let read_url = std::env::var("CHAT_READ_POSTGRES_URL").unwrap_or_else(|_| command_url.clone());
     let auth = auth_from_env()?;
+    let session_access = SessionAccess::from_env()?;
     let contract_mode = AgentsContractMode::from_env()?;
     let (command_pool, read_pool) = tokio::try_join!(
         sqlx::PgPool::connect(&command_url),
         sqlx::PgPool::connect(&read_url)
     )?;
     let services = build_services_with_mode(command_pool, read_pool, contract_mode).await?;
-    let app = build_app(services.clone(), auth.clone())?;
+    let app = build_app_with_session_access(services.clone(), auth.clone(), session_access)?;
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     if let Some(grpc_port) = grpc_port {

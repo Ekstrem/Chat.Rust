@@ -4,7 +4,8 @@ mod commands;
 mod queries;
 
 pub use commands::{
-    AgentCommand, AgentCommands, DeregisterCommand, RegisterCommand, RemoveCommand,
+    AgentCommand, AgentCommands, AgentRegistrationOutcome, DeregisterCommand, RegisterCommand,
+    RemoveCommand,
 };
 pub use queries::AgentQueries;
 

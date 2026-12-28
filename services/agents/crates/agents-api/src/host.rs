@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use agents_application::{
-    AgentCommand, AgentServices, DeregisterCommand, RegisterCommand, RemoveCommand,
+    AgentCommand, AgentRegistrationOutcome, AgentServices, DeregisterCommand, RegisterCommand,
+    RemoveCommand,
 };
 use agents_domain::AgentsContractMode;
 use agents_storage::{PostgresAgentsStore, RegistryStoredEvent};
@@ -20,13 +21,15 @@ use axum::{
 use dtf_seedworks::RepositoryError;
 
 use crate::{
-    AgentCommandRequest, AgentsAuth, AgentsMetrics, ProductQuery, ProductRoleQuery, RegisterRequest,
+    AgentCommandRequest, AgentsAuth, AgentsMetrics, ProductQuery, ProductRoleQuery,
+    RegisterRequest, RegisterResponse, SessionAccess,
 };
 
 #[derive(Clone)]
 struct AppState {
     services: AgentServices,
     auth: AgentsAuth,
+    session_access: Option<SessionAccess>,
 }
 
 pub async fn build_postgres_app(
@@ -69,9 +72,21 @@ pub async fn build_services_with_mode(
 }
 
 pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, RepositoryError> {
+    build_app_with_session_access(services, auth, None)
+}
+
+pub fn build_app_with_session_access(
+    services: AgentServices,
+    auth: AgentsAuth,
+    session_access: Option<SessionAccess>,
+) -> Result<Router, RepositoryError> {
     let metrics =
         AgentsMetrics::new().map_err(|error| RepositoryError::Failure(error.to_string()))?;
-    let state = AppState { services, auth };
+    let state = AppState {
+        services,
+        auth,
+        session_access,
+    };
     let api = Router::new()
         .route("/agents/register", post(register))
         .route("/agents/deregister", post(deregister))
@@ -233,21 +248,87 @@ async fn register(
 ) -> Response {
     let Json(request) = match payload {
         Ok(value) => value,
-        Err(error) => return bad_request_text(&error.body_text()),
+        Err(error) => return no_store(bad_request_text(&error.body_text())),
     };
     let subject_name = open_subject(&state, &headers);
-    execute(
-        &state,
-        AgentCommand::Register(RegisterCommand {
-            correlation_token: request.correlation_token,
-            product: request.product,
-            role: request.role,
-            session_id: request.session_id,
-            subject_name,
-            version: 0,
-        }),
-    )
-    .await
+    let command = RegisterCommand {
+        correlation_token: request.correlation_token,
+        product: request.product,
+        role: request.role,
+        session_id: request.session_id,
+        subject_name,
+        version: 0,
+    };
+    let response = if let Some(session_name) = request.session_name {
+        execute_credential(&state, command, &session_name).await
+    } else {
+        execute(&state, AgentCommand::Register(command)).await
+    };
+    no_store(response)
+}
+
+async fn execute_credential(
+    state: &AppState,
+    request: RegisterCommand,
+    session_name: &str,
+) -> Response {
+    let Some(access) = state.session_access.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(RegisterResponse::session_access_unavailable()),
+        )
+            .into_response();
+    };
+    let binding = match access.resolve(
+        session_name,
+        &request.product,
+        &request.role,
+        &request.session_id,
+    ) {
+        Ok(binding) => binding,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(RegisterResponse::invalid_mapping()),
+            )
+                .into_response();
+        }
+    };
+    let request = RegisterCommand {
+        product: binding.product,
+        role: binding.role,
+        ..request
+    };
+    match state.services.commands.register_with_receipt(request).await {
+        Ok(AgentRegistrationOutcome::Registered(receipt)) => match access.issue(&receipt) {
+            Ok(issued) => (
+                StatusCode::OK,
+                Json(RegisterResponse::issued(receipt, issued)),
+            )
+                .into_response(),
+            Err(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(RegisterResponse::issuer_unavailable(receipt)),
+            )
+                .into_response(),
+        },
+        Ok(AgentRegistrationOutcome::Rejected(result)) => (
+            StatusCode::BAD_REQUEST,
+            Json(RegisterResponse::rejected(result)),
+        )
+            .into_response(),
+        Ok(AgentRegistrationOutcome::CorrelationConflict(agent_id)) => (
+            StatusCode::CONFLICT,
+            Json(RegisterResponse::correlation_conflict(agent_id)),
+        )
+            .into_response(),
+        Ok(AgentRegistrationOutcome::Superseded(agent_id)) => (
+            StatusCode::CONFLICT,
+            Json(RegisterResponse::superseded(agent_id)),
+        )
+            .into_response(),
+        Err(error) => internal(error),
+    }
 }
 
 async fn deregister(
@@ -455,6 +536,13 @@ fn problem_details(status: StatusCode, title: &str, section: &str) -> Response {
 }
 fn bad_request_text(message: &str) -> Response {
     (StatusCode::BAD_REQUEST, message.to_owned()).into_response()
+}
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response
 }
 fn internal(error: impl std::fmt::Display) -> Response {
     tracing::error!(%error, "Agents request failed");

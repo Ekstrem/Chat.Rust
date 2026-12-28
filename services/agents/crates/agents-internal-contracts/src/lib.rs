@@ -34,6 +34,18 @@ pub struct AgentOperationResult {
     pub reasons: Vec<String>,
 }
 
+/// Canonical durable registration data. Credentials are deliberately API-only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRegistrationReceipt {
+    pub agent_id: Uuid,
+    pub product: String,
+    pub role: String,
+    pub session_id: String,
+    pub warnings: Vec<String>,
+    pub committed: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentView {

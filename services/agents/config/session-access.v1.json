@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "mappingVersion": 1,
+  "sessions": [
+    {"sessionName": "mrd-plans", "product": "Chat", "role": "@MRD"},
+    {"sessionName": "pd-client", "product": "Chat", "role": "@PD"}
+  ]
+}

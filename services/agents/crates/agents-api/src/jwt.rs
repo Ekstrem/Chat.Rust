@@ -167,3 +167,49 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     }
     Some(token)
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::HeaderValue;
+    use jsonwebtoken::{encode, get_current_timestamp, EncodingKey, Header};
+    use serde_json::json;
+
+    use super::*;
+
+    const KEY: &str = "agents-validator-test-key-with-32-bytes";
+
+    fn identity_at(auth: &AgentsAuth, token: &str) -> Option<AgentsIdentity> {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+        auth.identify(&headers)
+    }
+
+    fn agent_token(exp: u64) -> String {
+        encode(
+            &Header::new(Algorithm::HS256),
+            &json!({
+                "iss":"chat", "aud":"chat", "iat":exp-60, "exp":exp,
+                "product":"Chat", "role":"@MRD", "sessionId":"runtime", "kind":"agent"
+            }),
+            &EncodingKey::from_secret(KEY.as_bytes()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn existing_server_validator_keeps_thirty_second_expiry_leeway() {
+        let auth = AgentsAuth::required(KEY).unwrap();
+        let now = get_current_timestamp();
+        assert!(
+            identity_at(&auth, &agent_token(now - 29)).is_some(),
+            "server accepts at now=exp+29"
+        );
+        assert!(
+            identity_at(&auth, &agent_token(now - 31)).is_none(),
+            "server rejects at now=exp+31"
+        );
+    }
+}

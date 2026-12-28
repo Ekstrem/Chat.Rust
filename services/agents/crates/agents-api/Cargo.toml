@@ -20,6 +20,7 @@ prometheus = { version = "0.14", default-features = false }
 prost = "0.13"
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tokio-stream = { version = "0.1", features = ["net"] }

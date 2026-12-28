@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal
 uuid = { version = "1", features = ["v4", "serde"] }
 md5 = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
 dtf-commandrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }
