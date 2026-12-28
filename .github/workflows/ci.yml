@@ -50,10 +50,13 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
       - name: PostgreSQL Event Store integration
+        working-directory: DigiTFactory.Rust.Libraries
         run: cargo test -p dtf-commandrepo-postgres --test postgres --locked -- --ignored
       - name: PostgreSQL Outbox integration
+        working-directory: DigiTFactory.Rust.Libraries
         run: cargo test -p dtf-eventbus-postgres --test postgres --locked -- --ignored
       - name: PostgreSQL Read Store integration
+        working-directory: DigiTFactory.Rust.Libraries
         run: cargo test -p dtf-readrepo-postgres --test postgres --locked -- --ignored
       - name: PostgreSQL Chat lifecycle and .NET compatibility
         run: cargo test -p chat-tests --test postgres_lifecycle --test dotnet_event_store_compat --locked -- --ignored
