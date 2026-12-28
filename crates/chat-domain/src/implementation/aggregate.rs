@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    ops::Deref,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,7 +19,90 @@ use crate::{
     MessageReadReceipt, MessageReceipts, MessageReply, MessageRoot, MessageText,
 };
 
-pub type ChatResult = AggregateResult<Chat, ChatAnemicModel>;
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ChatContractMode {
+    #[default]
+    Split,
+    Legacy,
+}
+
+impl ChatContractMode {
+    pub const ENV_VAR: &'static str = "CHAT_CONTRACT_MODE";
+
+    pub fn parse(value: Option<&str>) -> Result<Self, String> {
+        match value {
+            None => Ok(Self::Split),
+            Some("split") => Ok(Self::Split),
+            Some("legacy") => Ok(Self::Legacy),
+            Some(value) => Err(format!(
+                "{} must be exactly 'split' or 'legacy', got {value:?}",
+                Self::ENV_VAR
+            )),
+        }
+    }
+
+    pub fn from_env() -> Result<Self, String> {
+        match std::env::var(Self::ENV_VAR) {
+            Ok(value) => Self::parse(Some(&value)),
+            Err(std::env::VarError::NotPresent) => Ok(Self::Split),
+            Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+                "{} must contain UTF-8 'split' or 'legacy'",
+                Self::ENV_VAR
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArgumentException {
+    reason: String,
+}
+
+impl ArgumentException {
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+/// Chat result with an optional typed split ArgumentException channel.
+/// Deref preserves the existing AggregateResult API and observer boundary.
+pub struct ChatResult {
+    result: AggregateResult<Chat, ChatAnemicModel>,
+    argument_exception: Option<ArgumentException>,
+}
+
+impl ChatResult {
+    fn with_argument_exception(
+        result: AggregateResult<Chat, ChatAnemicModel>,
+        reason: String,
+    ) -> Self {
+        Self {
+            result,
+            argument_exception: Some(ArgumentException { reason }),
+        }
+    }
+
+    pub fn argument_exception(&self) -> Option<&ArgumentException> {
+        self.argument_exception.as_ref()
+    }
+}
+
+impl From<AggregateResult<Chat, ChatAnemicModel>> for ChatResult {
+    fn from(result: AggregateResult<Chat, ChatAnemicModel>) -> Self {
+        Self {
+            result,
+            argument_exception: None,
+        }
+    }
+}
+
+impl Deref for ChatResult {
+    type Target = AggregateResult<Chat, ChatAnemicModel>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.result
+    }
+}
 
 /// Commands accepted by the Message aggregate.
 pub trait ChatAggregate: AggregateContract<Chat> {
@@ -45,11 +129,30 @@ pub trait ChatAggregate: AggregateContract<Chat> {
 /// Message aggregate. Every business operation creates a new candidate model.
 pub struct Aggregate {
     model: ChatAnemicModel,
+    contract_mode: ChatContractMode,
 }
 
 impl Aggregate {
     pub fn create_instance(model: ChatAnemicModel) -> Self {
-        Self { model }
+        Self::create_instance_with_mode(model, ChatContractMode::Split)
+    }
+
+    pub fn create_legacy_instance(model: ChatAnemicModel) -> Self {
+        Self::create_instance_with_mode(model, ChatContractMode::Legacy)
+    }
+
+    pub fn create_instance_with_mode(
+        model: ChatAnemicModel,
+        contract_mode: ChatContractMode,
+    ) -> Self {
+        Self {
+            model,
+            contract_mode,
+        }
+    }
+
+    pub fn contract_mode(&self) -> ChatContractMode {
+        self.contract_mode
     }
 
     fn success(
@@ -57,8 +160,8 @@ impl Aggregate {
         warning: Option<String>,
     ) -> ChatResult {
         match warning {
-            Some(reason) => AggregateResult::with_warnings(data, vec![reason]),
-            None => AggregateResult::success(data),
+            Some(reason) => AggregateResult::with_warnings(data, vec![reason]).into(),
+            None => AggregateResult::success(data).into(),
         }
     }
 
@@ -67,6 +170,19 @@ impl Aggregate {
             BusinessOperationData::new(self.model.clone(), self.model.clone()),
             vec![reason.into()],
         )
+        .into()
+    }
+
+    fn read_failure(&self, reason: impl Into<String>) -> ChatResult {
+        let reason = reason.into();
+        let result = AggregateResult::exception(
+            BusinessOperationData::new(self.model.clone(), self.model.clone()),
+            vec![reason.clone()],
+        );
+        match self.contract_mode {
+            ChatContractMode::Split => ChatResult::with_argument_exception(result, reason),
+            ChatContractMode::Legacy => result.into(),
+        }
     }
 
     fn apply_command(
@@ -104,12 +220,12 @@ impl Aggregate {
             "version: достигнут максимум DTF Version, previous+1 невозможен"
         );
         let adjusted = previous + 1;
-        (
-            adjusted,
-            Some(format!(
+        let warning = (self.contract_mode == ChatContractMode::Legacy).then(|| {
+            format!(
                 "version: входная метка {requested} не монотонна; использована {adjusted} (previous+1)"
-            )),
-        )
+            )
+        });
+        (adjusted, warning)
     }
 }
 
@@ -191,7 +307,7 @@ impl ChatAggregate for Aggregate {
         if result.is_publishable() {
             Self::success(result.business_operation_data().clone(), version_warning)
         } else {
-            result
+            result.into()
         }
     }
 
@@ -221,16 +337,17 @@ impl ChatAggregate for Aggregate {
     fn read_message(&self, command: &CommandToAggregate, addressee: &str) -> ChatResult {
         let probe = BusinessOperationData::new(self.model.clone(), self.model.clone());
         if !ExistingMessageValidator.is_satisfied_by(&probe) {
-            return self.fail(ExistingMessageValidator.reason());
+            return self.read_failure(ExistingMessageValidator.reason());
         }
 
         let reader_value =
             match MessageAddressee::try_create(Some(addressee), &self.model.root.product) {
                 Ok(value) => value,
-                Err(error) => return self.fail(error.0),
+                Err(error) => return self.read_failure(error.0),
             };
         if reader_value.items.len() != 1 || reader_value.items[0].role.eq_ignore_ascii_case("ALL") {
-            return self.fail("addressee: требуется один конкретный адресат @role[@product]");
+            return self
+                .read_failure("addressee: требуется один конкретный адресат @role[@product]");
         }
         let reader = &reader_value.items[0];
         let (moment, warning) = self.resolve_version(command);

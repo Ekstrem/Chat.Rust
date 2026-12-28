@@ -201,6 +201,7 @@ dependencies = [
  "dtf-seedworks",
  "http-body-util",
  "jsonwebtoken",
+ "libc",
  "prometheus",
  "serde",
  "serde_json",
@@ -211,6 +212,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -222,6 +224,7 @@ dependencies = [
  "chat-domain-services",
  "chat-internal-contracts",
  "dtf-seedworks",
+ "regex",
  "serde",
  "thiserror 2.0.21",
  "uuid",
@@ -241,7 +244,9 @@ dependencies = [
 name = "chat-domain-services"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chat-domain",
+ "dtf-eventbus-inmemory",
  "dtf-seedworks",
  "serde_json",
  "thiserror 2.0.21",

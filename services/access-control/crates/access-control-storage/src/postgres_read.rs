@@ -29,6 +29,10 @@ impl PostgresAccessReadStore {
             .execute(&self.pool)
             .await
             .map_err(|error| map_sqlx_error("apply AccessControl Read Store migration", error))?;
+        sqlx::raw_sql(include_str!("../migrations/0002_grant_expiry.sql"))
+            .execute(&self.pool)
+            .await
+            .map_err(|error| map_sqlx_error("apply AccessControl grant expiry migration", error))?;
         Ok(())
     }
 

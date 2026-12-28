@@ -33,6 +33,10 @@ async fn send_inbox_and_read_cursor_use_the_camel_case_http_contract() {
     let message_id = sent["messageId"].as_str().expect("camelCase messageId");
     assert_ne!(Uuid::parse_str(message_id).unwrap(), Uuid::nil());
 
+    let (before_inbox_status, before_inbox) = json_call(&app, get(cursor_uri)).await;
+    assert_eq!(before_inbox_status, StatusCode::OK);
+    assert_eq!(before_inbox["lastReadAt"], Value::Null);
+
     let (inbox_status, inbox) =
         json_call(&app, get("/messages/inbox?role=%40DO&product=Chat")).await;
     assert_eq!(inbox_status, StatusCode::OK);
@@ -193,8 +197,11 @@ async fn malformed_and_missing_inputs_return_400() {
     let (status, _) = json_call(&app, malformed).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    let (status, _) = json_call(&app, get("/messages/scan-secrets")).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, scan) = json_call(&app, get("/messages/scan-secrets")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(scan["scannedCount"], 0);
+    assert_eq!(scan["findings"], json!([]));
+    assert_eq!(scan["incomplete"], false);
 }
 
 #[tokio::test]
@@ -332,6 +339,31 @@ async fn postgres_backend_serves_the_same_http_contract() {
     assert_eq!(empty_inbox["storeVersion"], 0);
     assert_eq!(empty_inbox["since"], Value::Null);
     assert_eq!(empty_inbox["messages"], json!([]));
+
+    // Invalid UTF-8 must be rejected before any PostgreSQL write. The second
+    // vector is the UTF-8 byte representation of a lone UTF-16 surrogate.
+    for invalid in [vec![0xff], vec![0xed, 0xa0, 0x80]] {
+        let mut malformed_payload = send_body("bad-byte-placeholder");
+        malformed_payload["product"] = json!(product);
+        let mut bytes = serde_json::to_vec(&malformed_payload).unwrap();
+        let start = bytes
+            .windows(b"bad-byte-placeholder".len())
+            .position(|window| window == b"bad-byte-placeholder")
+            .unwrap();
+        for (offset, byte) in invalid.iter().enumerate() {
+            bytes[start + offset] = *byte;
+        }
+        let malformed = Request::post("/messages/send")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(bytes))
+            .unwrap();
+        let (status, _) = json_call(&app, malformed).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, rejected_recent) =
+        json_call(&app, get(&format!("/messages/recent?product={product}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rejected_recent["messages"], json!([]));
 
     let prefix = format!("postgres-api-{}", Uuid::new_v4().simple());
     let text = format!("{prefix}: Привет, мир\t😀\r\nвторая строка");

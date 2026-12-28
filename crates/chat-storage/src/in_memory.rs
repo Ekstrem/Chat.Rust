@@ -73,6 +73,16 @@ impl InMemoryChatStore {
         self.state.read().expect("store lock").events.len()
     }
 
+    pub fn correlation_event_count(&self, correlation_token: Uuid) -> usize {
+        self.state
+            .read()
+            .expect("store lock")
+            .events
+            .iter()
+            .filter(|event| event.command.correlation_token == correlation_token)
+            .count()
+    }
+
     pub fn message(&self, id: Uuid) -> Option<MessageReadModel> {
         self.state
             .read()
@@ -391,6 +401,27 @@ impl ChatQueryRepository for InMemoryChatStore {
             .map(|row| row.timestamp)
             .max()
             .unwrap_or(0))
+    }
+
+    async fn scan_messages(
+        &self,
+        product: Option<&str>,
+        since: Option<i64>,
+        role: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<MessageReadModel>, RepositoryError> {
+        let state = self.state.read().expect("store lock");
+        let mut rows = state
+            .messages
+            .values()
+            .filter(|row| product.is_none_or(|value| row.product == value))
+            .filter(|row| since.is_none_or(|value| row.timestamp > value))
+            .filter(|row| role.is_none_or(|value| row.role == value))
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| row.timestamp);
+        rows.truncate(limit as usize);
+        Ok(rows)
     }
 }
 

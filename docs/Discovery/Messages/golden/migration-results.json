@@ -1,0 +1,18 @@
+{
+  "sourceBase": "a7ab61688ee785a18fdf5e81e0552f082d9069ef",
+  "postgres": {
+    "messagesPassed": 3,
+    "accessControlPassed": 1,
+    "failed": 0
+  },
+  "dotnetCasesCovered": 5,
+  "verified": [
+    "legacy string addressee and receipts converted to product and role",
+    "inbox Product and SourceProduct backfilled from message",
+    "orphan inbox Product NULL becomes Chat",
+    "legacy NULL Product is empty unfiltered and hidden from Chat",
+    "last_read Chat row preserved and global clone created once",
+    "WriteTargets and ReadTargets receive finite expiresAt 1796774399000"
+  ],
+  "scope": "actual legacy-seeded PostgreSQL data migrations, not only from-scratch schema"
+}

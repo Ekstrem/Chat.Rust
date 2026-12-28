@@ -38,6 +38,14 @@ pub trait ChatQueryRepository: Send + Sync {
         query: &SearchQuery,
     ) -> Result<Vec<MessageReadModel>, RepositoryError>;
 
+    async fn scan_messages(
+        &self,
+        product: Option<&str>,
+        since: Option<i64>,
+        role: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<MessageReadModel>, RepositoryError>;
+
     async fn last_timestamp(&self) -> Result<i64, RepositoryError>;
 }
 
@@ -173,5 +181,26 @@ impl ChatQueries {
 
     pub async fn last_timestamp(&self) -> Result<i64, RepositoryError> {
         self.repository.last_timestamp().await
+    }
+
+    pub async fn scan_secrets(
+        &self,
+        product: Option<String>,
+        since: Option<i64>,
+        role: Option<String>,
+        limit: i32,
+    ) -> Result<crate::SecretScanReport, RepositoryError> {
+        let limit = if limit <= 0 { 1000 } else { limit };
+        let product_filter = product.as_deref().filter(|value| !value.trim().is_empty());
+        let role_filter = role.as_deref().filter(|value| !value.trim().is_empty());
+        let mut rows = self
+            .repository
+            .scan_messages(product_filter, since, role_filter, limit.saturating_add(1))
+            .await?;
+        let incomplete = rows.len() > limit as usize;
+        rows.truncate(limit as usize);
+        let mut report = crate::scan_secrets::scan_messages(&rows, since, product, role);
+        report.incomplete = incomplete;
+        Ok(report)
     }
 }

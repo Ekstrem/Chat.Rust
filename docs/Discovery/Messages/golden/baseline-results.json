@@ -1,0 +1,17 @@
+{
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "projects": {
+    "Messages.Domain.Tests": { "passed": 71, "failed": 0, "skipped": 0 },
+    "Chat.Domain.Tests": { "passed": 65, "failed": 0, "skipped": 0 },
+    "Messages.IntegrationTests": { "passed": 5, "failed": 0, "skipped": 0, "postgres": true },
+    "Chat.ApiTests": { "passed": 47, "failed": 0, "skipped": 0 },
+    "Chat.IntegrationTests": { "passed": 101, "failed": 0, "skipped": 0, "postgres": true }
+  },
+  "total": {
+    "passed": 289,
+    "failed": 0,
+    "skipped": 0
+  },
+  "runner": "direct reflection xUnit invocation with InlineData rows, IClassFixture/IAsyncLifetime/IDisposable lifecycle and original Release assembly locations/content roots",
+  "scope": "actual .NET baseline before Rust TC-FULL mapping; not a Rust execution claim"
+}

@@ -14,7 +14,10 @@ mod projection;
 pub use access_grpc::{AccessGrpcConfigError, GrpcAccessVerdictClient};
 pub use access_http::{AccessHttpConfigError, HttpAccessVerdictClient};
 pub use in_memory::{InMemoryChatStore, MessageEventHandler, MessageEventStoreHandler};
-pub use integration_log::{AddressedIntegrationEvent, IntegrationEventLog, StoredIntegrationEvent};
+pub use integration_log::{
+    AddressedIntegrationEvent, IntegrationEventEntry, IntegrationEventHub, IntegrationEventLog,
+    IntegrationSubscription, StoredIntegrationEvent,
+};
 pub use postgres_event_store::{
     MessageEventStreamRehydrator, PostgresChatStore, PostgresMessageEventStoreHandler,
 };

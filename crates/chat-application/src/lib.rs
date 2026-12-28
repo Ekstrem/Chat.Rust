@@ -5,6 +5,7 @@ mod authorize;
 mod commands;
 mod operation_result;
 mod queries;
+mod scan_secrets;
 
 pub use access::{AccessVerdict, AccessVerdictClient};
 pub use authorize::{prepare_recipients, require_write_verdicts, AuthorizedRecipients};
@@ -13,3 +14,4 @@ pub use commands::{
 };
 pub use operation_result::ChatOperationResult;
 pub use queries::{ChatQueries, ChatQueryRepository, InboxPage, SearchQuery};
+pub use scan_secrets::{ScanRange, SecretFinding, SecretScanReport};

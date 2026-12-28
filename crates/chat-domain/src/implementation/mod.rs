@@ -10,7 +10,7 @@ mod reply;
 pub mod addressee;
 
 pub use addressee::{MessageAddressee, MessageAddresseeItem};
-pub use aggregate::{Aggregate, ChatAggregate, ChatResult};
+pub use aggregate::{Aggregate, ArgumentException, ChatAggregate, ChatContractMode, ChatResult};
 pub use anemic_model::ChatAnemicModel;
 pub use attachments::MessageAttachments;
 pub use extended_fields::MessageExtendedFields;

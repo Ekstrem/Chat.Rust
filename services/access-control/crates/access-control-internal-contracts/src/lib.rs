@@ -33,6 +33,7 @@ pub struct AgentAccessReadModel {
 pub struct AccessTargetReadModel {
     pub target: String,
     pub granted_at: i64,
+    #[serde(default)]
     pub expires_at: i64,
     pub revoked_at: Option<i64>,
     pub throttle: Option<ThrottleReadModel>,

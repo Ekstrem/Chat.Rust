@@ -2,7 +2,7 @@ name: Chat.Rust CI
 
 on:
   push:
-    branches: [main, dev*]
+    branches: [main, dev*, mrd/rust-microservices-migration]
   pull_request:
     branches: [main]
 
@@ -49,6 +49,24 @@ jobs:
         run: cargo test -p chat-tests --test postgres_lifecycle --test dotnet_event_store_compat --locked -- --ignored
       - name: PostgreSQL HTTP API integration
         run: cargo test -p chat-api --test http_api --locked -- --ignored
+      - name: PostgreSQL Chat migration and projection parity
+        run: >-
+          cargo test -p chat-tests --test projection_order --test inbox_cursor
+          --test migrations --test projection_parity --locked -- --ignored --test-threads=1
+      - name: PostgreSQL Messages parity suites
+        run: >-
+          cargo test -p chat-api --test scan_secrets --test notifications
+          --test text_integrity --test correlation --test auth_parity
+          --test projection_parity --test budget_auth --test budget_cqrs
+          --test metrics_parity
+          --locked -- --ignored --test-threads=1
+      - name: PostgreSQL replica query integration
+        run: >-
+          sudo apt-get update && sudo apt-get install --yes postgresql &&
+          python3 tools/with_cqrs_postgres.py --pg-bin "$(pg_config --bindir)"
+          --work-dir "$RUNNER_TEMP/chat-cqrs-pg" --command-port 56441
+          --read-port 56442 --query-port 56443 --
+          cargo test -p chat-api --test replica_query --locked -- --ignored --test-threads=1
 
   docker:
     runs-on: ubuntu-latest

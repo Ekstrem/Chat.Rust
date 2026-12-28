@@ -26,6 +26,12 @@ impl PostgresAgentsReadStore {
             .execute(&self.pool)
             .await
             .map_err(|error| map_sqlx_error("apply Agents Read Store migration", error))?;
+        sqlx::raw_sql(include_str!(
+            "../migrations/0002_agent_session_uniqueness.sql"
+        ))
+        .execute(&self.pool)
+        .await
+        .map_err(|error| map_sqlx_error("apply Agents session uniqueness migration", error))?;
         Ok(())
     }
 

@@ -12,10 +12,6 @@ CREATE TABLE IF NOT EXISTS "ReadModel"."agents" (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS "IX_agents_Product_Role"
     ON "ReadModel"."agents" ("Product", "Role");
-CREATE UNIQUE INDEX IF NOT EXISTS "IX_agents_ActiveSessionId"
-    ON "ReadModel"."agents" ("SessionId")
-    WHERE "SessionId" IS NOT NULL AND "State" = 'Bound';
-
 CREATE TABLE IF NOT EXISTS "ReadModel"."agent_session_reservations" (
     "Product" varchar(64) NOT NULL,
     "Role" varchar(64) NOT NULL,

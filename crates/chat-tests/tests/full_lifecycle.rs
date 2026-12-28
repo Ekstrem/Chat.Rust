@@ -156,6 +156,49 @@ async fn correlation_token_makes_send_idempotent() {
     assert_eq!(harness.store.event_count(), 1);
 }
 
+#[tokio::test]
+async fn attachment_and_read_retries_are_idempotent() {
+    let harness = Harness::new().await;
+    let sent = harness
+        .commands
+        .send_message(harness.send(Uuid::new_v4(), "hello"))
+        .await
+        .unwrap();
+    assert!(sent.success);
+    assert!(sent.reasons.is_empty());
+    let attachment_token = Uuid::new_v4();
+    let attachment = AddAttachmentCommand {
+        correlation_token: attachment_token,
+        message_id: sent.message_id,
+        attachment_id: Uuid::new_v4(),
+        role: "@BE".to_owned(),
+    };
+    let first = harness
+        .commands
+        .add_attachment(attachment.clone())
+        .await
+        .unwrap();
+    let second = harness.commands.add_attachment(attachment).await.unwrap();
+    assert!(first.success && second.success);
+    assert_eq!(first.message_id, sent.message_id);
+    assert_eq!(first.message_id, second.message_id);
+    assert_eq!(harness.store.correlation_event_count(attachment_token), 1);
+    let read_token = Uuid::new_v4();
+    let read = ReadMessageCommand {
+        correlation_token: read_token,
+        message_id: sent.message_id,
+        addressee: "@DO".to_owned(),
+    };
+    let first = harness.commands.read_message(read.clone()).await.unwrap();
+    let second = harness.commands.read_message(read).await.unwrap();
+    assert!(first.success && second.success);
+    assert_eq!(first.message_id, sent.message_id);
+    assert_eq!(first.message_id, second.message_id);
+    assert_eq!(harness.store.correlation_event_count(read_token), 1);
+    harness.bus.wait_for_idle().await;
+    assert_eq!(harness.store.event_count(), 3);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn concurrent_retries_acknowledge_one_persisted_and_projected_message() {
     let harness = Harness::new().await;

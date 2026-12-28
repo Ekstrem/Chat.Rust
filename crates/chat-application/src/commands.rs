@@ -271,3 +271,33 @@ fn map_result(
         DomainOperationResult::Exception => ChatOperationResult::fail(reasons),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chat_domain::ChatAnemicModel;
+    use dtf_seedworks::{AggregateResult, BusinessOperationData};
+
+    #[test]
+    fn result_mapper_preserves_success_empty_reasons_and_warnings() {
+        let model = ChatAnemicModel::default_empty(Uuid::new_v4());
+        let success = map_result(
+            AggregateResult::success(BusinessOperationData::new(model.clone(), model.clone()))
+                .into(),
+            None,
+        );
+        assert!(success.success);
+        assert!(!success.message_id.is_nil());
+        assert!(success.reasons.is_empty());
+        let warning = map_result(
+            AggregateResult::with_warnings(
+                BusinessOperationData::new(model.clone(), model),
+                vec!["version: previous+1".into()],
+            )
+            .into(),
+            None,
+        );
+        assert!(warning.success);
+        assert_eq!(warning.reasons, ["version: previous+1"]);
+    }
+}

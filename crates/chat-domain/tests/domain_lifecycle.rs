@@ -61,16 +61,17 @@ fn attachment_and_receipt_lifecycle_is_stateful() {
 
 #[test]
 fn operations_on_missing_message_and_invalid_ids_fail() {
-    let empty = Aggregate::create_instance(ChatAnemicModel::default_empty(Uuid::new_v4()));
+    let empty = Aggregate::create_legacy_instance(ChatAnemicModel::default_empty(Uuid::new_v4()));
     for result in [
         empty.add_attachment(&command("AddAttachment", 100), Uuid::new_v4()),
         empty.read_message(&command("ReadMessage", 100), "@DO"),
     ] {
         assert_eq!(result.result(), DomainOperationResult::Exception);
         assert_eq!(result.reasons(), &["message: сообщение не найдено"]);
+        assert!(result.argument_exception().is_none());
     }
 
-    let result = Aggregate::create_instance(created())
+    let result = Aggregate::create_legacy_instance(created())
         .add_attachment(&command("AddAttachment", 200), Uuid::nil());
     assert_eq!(
         result.reasons(),
@@ -81,15 +82,16 @@ fn operations_on_missing_message_and_invalid_ids_fail() {
 #[test]
 fn read_requires_one_concrete_addressee_but_not_membership_in_to() {
     for invalid in ["ALL", "@DO + @LM", " "] {
-        let result = Aggregate::create_instance(created())
+        let result = Aggregate::create_legacy_instance(created())
             .read_message(&command("ReadMessage", 200), invalid);
         assert_eq!(
             result.result(),
             DomainOperationResult::Exception,
             "{invalid}"
         );
+        assert!(result.argument_exception().is_none());
     }
-    let result = Aggregate::create_instance(created())
+    let result = Aggregate::create_legacy_instance(created())
         .read_message(&command("ReadMessage", 200), "@AR@AnotherProduct");
     assert_eq!(result.result(), DomainOperationResult::Success);
 }

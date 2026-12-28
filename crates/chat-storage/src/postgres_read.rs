@@ -522,6 +522,34 @@ impl ChatQueryRepository for PostgresChatReadStore {
         .await
         .map_err(|error| map_sqlx_error("load last message timestamp", error))
     }
+
+    async fn scan_messages(
+        &self,
+        product: Option<&str>,
+        since: Option<i64>,
+        role: Option<&str>,
+        limit: i32,
+    ) -> Result<Vec<MessageReadModel>, RepositoryError> {
+        let mut sql = QueryBuilder::<Postgres>::new(MESSAGE_SELECT_SQL);
+        sql.push(" WHERE 1 = 1");
+        if let Some(product) = product {
+            sql.push(" AND \"Product\" = ").push_bind(product);
+        }
+        if let Some(since) = since {
+            sql.push(" AND \"Timestamp\" > ").push_bind(since);
+        }
+        if let Some(role) = role {
+            sql.push(" AND \"Role\" = ").push_bind(role);
+        }
+        sql.push(" ORDER BY \"Timestamp\" LIMIT ")
+            .push_bind(i64::from(limit));
+        let rows = sql
+            .build()
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| map_sqlx_error("scan messages", error))?;
+        rows.into_iter().map(decode_message).collect()
+    }
 }
 
 fn non_empty_filter(value: &Option<String>) -> Option<&str> {
