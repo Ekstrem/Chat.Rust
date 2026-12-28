@@ -1,6 +1,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agents_api::{build_postgres_app, AgentsAuth};
+use agents_api::{
+    build_app, build_postgres_app, build_postgres_app_with_mode, build_services, AgentsAuth,
+};
+use agents_domain::AgentsContractMode;
+use agents_internal_contracts::agent_id;
 use axum::{
     body::Body,
     http::{header, Request, StatusCode},
@@ -235,6 +239,58 @@ fn frame_payload(frame: &str) -> (String, Value) {
         .lines()
         .any(|line| line == format!("event: {}", payload["eventType"].as_str().unwrap())));
     (id, payload)
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn missing_identity_deregister_defaults_to_split_400_and_legacy_200_without_writes() {
+    let url = database_url().await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    let default_services = build_services(pool.clone(), pool.clone()).await.unwrap();
+    let default_app = build_app(default_services, AgentsAuth::Bypass).unwrap();
+    let legacy_app = build_postgres_app_with_mode(
+        pool.clone(),
+        pool.clone(),
+        AgentsAuth::Bypass,
+        AgentsContractMode::Legacy,
+    )
+    .await
+    .unwrap();
+    let body = json!({
+        "correlationToken": Uuid::new_v4(),
+        "product": "Chat",
+        "role": "@MISSING"
+    });
+
+    let split = post(&default_app, "/agents/deregister", None, body.clone()).await;
+    assert_eq!(split.0, StatusCode::BAD_REQUEST);
+    assert_eq!(split.1["success"], false);
+    assert!(split.2.contains("product/role"));
+
+    let expected_id = agent_id("Chat", "@MISSING");
+    assert_ne!(expected_id, Uuid::nil());
+    let legacy = post(&legacy_app, "/agents/deregister", None, body.clone()).await;
+    assert_eq!(legacy.0, StatusCode::OK);
+    assert_eq!(legacy.1["success"], true);
+    assert_eq!(legacy.1["agentId"], expected_id.to_string());
+    assert_eq!(legacy.1["reasons"], json!([]));
+
+    let retry = post(&legacy_app, "/agents/deregister", None, body).await;
+    assert_eq!(retry.0, StatusCode::OK);
+    assert_eq!(retry.1, legacy.1);
+
+    assert_eq!(event_count(&pool).await, 0);
+    for table in [
+        r#""ReadModel"."registry_events""#,
+        r#""ReadModel"."agent_session_reservations""#,
+        r#""ReadModel"."agents""#,
+    ] {
+        let count: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "unexpected rows in {table}");
+    }
 }
 
 #[tokio::test]

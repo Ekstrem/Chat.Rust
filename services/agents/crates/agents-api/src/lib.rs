@@ -8,6 +8,9 @@ mod metrics;
 pub mod grpc;
 
 pub use contracts::*;
-pub use host::{build_app, build_postgres_app, build_services};
+pub use host::{
+    build_app, build_postgres_app, build_postgres_app_with_mode, build_services,
+    build_services_with_mode,
+};
 pub use jwt::{AgentsAuth, AgentsAuthError, AgentsIdentity};
 pub use metrics::AgentsMetrics;

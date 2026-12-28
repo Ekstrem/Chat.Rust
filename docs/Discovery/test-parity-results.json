@@ -1,0 +1,39 @@
+{
+  "source": "Chat@af970aeb3aaa2ea550213a4a21487460711341fb",
+  "testProjects": 12,
+  "sourceCases": {
+    "total": 439,
+    "covered": 439,
+    "mapped": 435,
+    "approvedExclusions": 4,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0
+  },
+  "services": {
+    "accessControl": {"cases": 81, "mapped": 81, "exclusions": 0, "postgresPassed": 12},
+    "agentsStandalone": {"cases": 33, "mapped": 32, "exclusions": 1, "differentialPassed": 42},
+    "agentsLegacy": {"cases": 21, "mapped": 19, "exclusions": 2},
+    "agentsPostgresCombinedPassed": 23,
+    "board": {"cases": 15, "mapped": 15, "exclusions": 0, "postgresPassed": 13, "differentialPassed": 22},
+    "messages": {"cases": 289, "mapped": 288, "exclusions": 1, "postgresPassed": 56, "replicaPassed": 1}
+  },
+  "execution": {
+    "fullCargoGates": "Messages, AccessControl, Agents, Board: fmt clippy-D-warnings build test PASS",
+    "commonPostgresPassed": 104,
+    "replicaPassed": 1,
+    "totalPostgresPassed": 105,
+    "failed": 0,
+    "scope": "all ignored suites in all four workspaces, including Board LiveSmoke; Messages replica executed separately on three PostgreSQL nodes"
+  },
+  "matrices": [
+    "AccessControl/test-case-parity.md",
+    "Agents/test-case-parity.md",
+    "Agents/legacy-test-case-parity.md",
+    "Board/test-case-parity.md",
+    "Messages/test-case-parity-domain.md",
+    "Messages/test-case-parity-legacy.md"
+  ],
+  "consumerInventory": "legacy-consumer-inventory.md",
+  "scope": "complete source test-case parity and local implementation evidence; no dev/prod deployment, external consumer census or legacy cutover"
+}

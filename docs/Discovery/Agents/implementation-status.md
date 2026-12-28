@@ -1,6 +1,6 @@
 # Agents — статус AG-03/AG-04/AG-05/AG-06/AG-07/AG-08/AG-09
 
-Реализован отдельный workspace `services/agents`: domain, domain-services, internal-contracts и tests. PostgreSQL/HTTP/gRPC ещё не реализованы.
+Реализован отдельный workspace `services/agents`: domain, domain-services, storage, application, HTTP/SSE/gRPC и tests. Ниже сохранены исторические этапы; актуальный итог — AG-TC и legacy parity в конце документа.
 
 - VO `AgentRoot`, `SessionBinding`, string-valued `AgentState`; persisted BC alias `IAgents`.
 - `AgentAnemicModel` использует пустой SessionBinding для DTF diff и `binding() -> Option`, как фактический .NET null/Empty split.
@@ -104,6 +104,13 @@
 - Missing = Unreviewed = Unexecuted = **0**. Exclusion относится только к .NET CLR `process_runtime_dotnet_gc`; фиктивная Rust GC metric не создаётся.
 - Service/CPU/memory/HTTP metrics перенесены с реальными OS process values; CPU — counter, memory — gauge.
 - Перенесены все HTTP/list/reservation/registry/SSE/SessionBindings и gRPC raw-wire/disabled/Production assertions, включая actual HTTP/2 trailers и grpc-status 0/5/16/7.
-- Финальный regression: **15/15 PG suites** (6 HTTP + 1 gRPC + 5 storage + 3 resilience), **42/42 differential**, полные Cargo gates Agents/AccessControl/Messages PASS.
+- Standalone regression расширен до **23/23 PG tests** (7 HTTP + 1 gRPC + 5 storage + 6 legacy authorization + 3 resilience + 1 session uniqueness), **42/42 differential**, полные Cargo gates Agents/AccessControl/Messages/Board PASS.
 
 Машинные доказательства: `golden/test-parity-results.json`, `golden/test-parity-differential.json`, `test-case-parity.md`. Это Agents TC parity, не глобальный TC-FULL остальных сервисов.
+
+## Legacy Chat.Agents.Domain TC-FULL
+
+- Legacy .NET baseline **21/21 PASS**; поимённая матрица **21/21 Covered = 19 Mapped + 2 owner-approved CLR Assert.Same exclusions**, Missing/Unreviewed/Unexecuted=0.
+- Owner decision: `CHAT_CONTRACT_MODE=split` по умолчанию сохраняет missing deregister 400/Exception; `legacy` возвращает 200/Success без DomainEvent и любых DomainEvents/registry/reservations/agents записей. Invalid/non-Unicode mode fail-closed.
+- Два `Assert.Same` не эмулируются; Success/empty diff/Version/correlation assertions фактически выполнены. Domain **11/11**, targeted split+legacy PG **1/1**, общий regression **105/105 PASS**.
+- Матрица и receipt: `legacy-test-case-parity.md`, `golden/legacy-test-parity-results.json`. Dev/prod и consumer cutover не выполнялись.

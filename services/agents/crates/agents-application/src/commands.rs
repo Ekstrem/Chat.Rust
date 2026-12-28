@@ -253,7 +253,9 @@ impl AgentCommands {
         if result.result() == DomainOperationResult::Exception {
             return Ok(failure(result.reasons().to_vec()));
         }
-        self.reservations.release(product, role).await?;
+        if result.business_operation_data().model().root.has_identity() {
+            self.reservations.release(product, role).await?;
+        }
         Ok(success(id, with_warning(&result, warning)))
     }
 }

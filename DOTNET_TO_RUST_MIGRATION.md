@@ -137,6 +137,7 @@ HTTP `AccessController`:
 - [x] **AG-08 Resilience:** параллельные register/deregister/remove, restart/replay, недоступность БД и отсутствие рассинхрона active session/projection.
 - [x] **AG-09 Artifact:** parity harness, Cargo/PG/CI gates, OCI digest, dev/rollback runbook без выкладки.
 - [x] **AG-TC Test Case Parity:** все 21 Domain + 12 Integration .NET cases поимённо покрыты: 32 Mapped + 1 owner-approved .NET-only GC exclusion; Missing/Unreviewed/Unexecuted=0. Фактические 15/15 PG и 42/42 differential PASS.
+- [x] **AG-LEGACY-TC:** `Chat.Agents.Domain.Tests` **21/21 Covered = 19 Mapped + 2 owner-approved CLR Assert.Same exclusions**. Split 400 + legacy 200/no-op opt-in выполнены на реальном PostgreSQL без writes; актуальный Agents regression **23/23 PG**.
 
 ## 6. Срез 3 — Board
 
@@ -160,9 +161,9 @@ HTTP `AccessController`:
 
 ## 7. Вывод совмещённого `Chat.Api`
 
-- [ ] Составить реальный consumer inventory по маршрутам и конфигурации; не считать `Chat.Api` неиспользуемым только потому, что существуют split-хосты.
-- [ ] Закрыть или явно согласовать вывод остаточных контрактов, включая `messages/scan-secrets`, до отключения legacy.
-- [ ] Проверить происхождение данных legacy `Chat.Storage` и split storage; не предполагать общую БД без фактической схемы и квитанции.
+- [x] Составить реальный source consumer/route inventory по маршрутам и конфигурации: `docs/Discovery/legacy-consumer-inventory.md`. **29 Chat.Api HTTP routes**, known и unknown external consumers разделены; отсутствие in-repo caller не означает неиспользуемость.
+- [x] Закрыть реализацию и тесты остаточных контрактов, включая `messages/scan-secrets`. Это не разрешение отключить legacy до consumer census/CD.
+- [x] Проверить по исходникам происхождение данных legacy `Chat.Storage` и split storage: DSN/schema/table map, EF/sqlx history и односторонние migrations задокументированы; фактический production dataset не считался проверенным.
 - [ ] Прогнать полный cross-service smoke и rollback на одних тестовых данных, включая историю, непрочитанные, курсоры, реестр сессий и права.
 - [ ] Rollback выполнять через expand/contract, обратную маршрутизацию и reconciliation; не использовать деструктивный EF `Down`, удаляющий общие Event Store/дurable log или исторические поля.
 - [ ] Не объявлять Board-first по факту Rust Board API: парсер, нормализация исполнителя/вердикта, личные действия и восстановление после потери сигнала принимаются отдельно.
@@ -185,7 +186,7 @@ HTTP `AccessController`:
 - [x] AC-09 Messages E2E: реальные Messages/AccessControl HTTP и gRPC совпали; allow создаёт 1 Event Store + 1 journal, deny/stopped — 0 записей, HTTP fallback=0. Полные Cargo gates PASS. Следующий этап — CI/OCI AC-10.
 - [x] AC-10 Artifact: CI run 52088412237 полностью PASS; AMD64 OCI manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1` и 20 слоёв независимо проверены. Следующий этап — Agents AG-01.
 - [x] AC-TC Test Case Parity: split+legacy+API **65/65 methods и 81/81 cases Mapped**, Missing/Unreviewed/Unexecuted=0, exclusions=0. Rust Domain **36/36**, PG **6/6** и полные regression gates PASS.
-- [x] MS-TC Test Case Parity: Messages current+legacy **289/289 cases Covered**, Missing/Unreviewed/Unexecuted=0. Split default+legacy mode и metrics exclusion одобрены владельцем. Messages **57/57 PG**, общий all-workspace regression **104/104 PASS**.
+- [x] MS-TC Test Case Parity: Messages current+legacy **289/289 cases Covered**, Missing/Unreviewed/Unexecuted=0. Split default+legacy mode и metrics exclusion одобрены владельцем. Messages **56/56 PG + 1/1 replica**, общий all-workspace regression **105/105 PASS**.
 - [x] AG-01 Baseline: .NET Domain **21/21 PASS**, Integration **12/12 PASS** через прямой runner на PostgreSQL; VSTest отдельно упал до тестов с Win32Exception(5). Полный lifecycle golden и .NET replay сохранены в `docs/Discovery/Agents/golden`.
 - [x] AG-02 Design: пять discovery-артефактов, 18 drift-пунктов и route/application/storage/test traceability готовы. Следующий этап — Domain AG-03.
 - [x] AG-03 Domain: `services/agents` содержит VO, lifecycle aggregate, DTO/Guid и storage-independent replay. **12 Rust tests PASS**, включая Rust→.NET ChangedVO golden и .NET→Rust replay. Полные gates Agents/AccessControl/Messages PASS. Следующий этап — Storage AG-04.
@@ -196,6 +197,7 @@ HTTP `AccessController`:
 - [x] AG-08 Resilience: concurrent lifecycle, restart/Rebuild, closed pool и registry failure recovery проверены. Полный Agents regression **12/12 PG suites PASS**. Следующий этап — parity/artifact AG-09.
 - [x] AG-09 Artifact: **42/42 differential cases PASS**, CI run 52105571965 полностью PASS; AMD64 OCI manifest `sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673` и 20 слоёв независимо проверены. Domain test parity 21/21 Mapped; 9 Integration cases остаются Unreviewed.
 - [x] AG-TC: оставшиеся Integration gaps закрыты; Agents **33/33 cases covered** (32 Mapped + 1 approved .NET-only GC exclusion), Missing/Unreviewed/Unexecuted=0. Финальные **15/15 PG + 42/42 differential PASS**. Следующий этап — Board BD-01.
+- [x] AG-LEGACY-TC: дополнительный legacy Domain **21/21 Covered** (19 Mapped + 2 approved CLR reference-identity exclusions), Missing/Unreviewed/Unexecuted=0. Split/legacy contract modes и zero-write PG test PASS; актуальный Agents regression **23/23 PG**.
 - [x] BD-01 Baseline: Board **12 methods / 15 cases**, прямой runner **15/15 PASS** на PostgreSQL, включая isolated Kestrel LiveSmoke. Parser/cursor golden и независимая HMAC проверка сохранены; VSTest отдельно infrastructure error.
 - [x] BD-02 Design: пять projection-only discovery-артефактов, drift register, traceability и полный test-case inventory готовы. Rust Board отсутствует, все будущие parity cases честно Missing. Следующий этап — BoardDb Storage BD-03.
 - [x] BD-03 Storage: projection-only workspace, exact BoardDb schema, atomic publisher, epoch/generation fences и Repeatable Read queries реализованы. **3/3 PG suites + exact .NET cursor golden PASS**. Следующий этап — Git Indexer BD-04.
@@ -207,15 +209,15 @@ HTTP `AccessController`:
 - [x] AccessControl implementation завершён по AC-01…AC-10.
 - [x] Agents implementation завершён по AG-01…AG-09.
 - [x] Board implementation завершён по BD-01…BD-08.
-- [ ] **TC-FULL Test Case Parity:** поимённая матрица каждого .NET Fact/Theory data row → Rust test → assertions и фактический receipt. Ноль Missing/Unreviewed/Unexecuted; любые исключения имеют отдельное approved решение. Равенство числа тестов не засчитывается. Журнал — `docs/TEST_CASE_PARITY.md`.
+- [x] **TC-FULL Test Case Parity:** все 12 исходных test projects, **439/439 source cases Covered = 435 Mapped + 4 owner-approved exclusions**. Ноль Missing/Unreviewed/Unexecuted; каждая строка связана с Rust assertions и execution receipt. Полные gates и **105/105 PG/replica** PASS. Журнал — `docs/TEST_CASE_PARITY.md`.
 - [ ] Все внешние dev/prod приёмки и вывод legacy выполнены по отдельным полномочиям и квитанциям.
 
 ## 9. Ближайший исполняемый шаг
 
-Следующий этап — **legacy consumers и оставшийся TC-FULL**:
+Исходная implementation/test-parity часть завершена; далее отдельные CD/cutover действия:
 
-1. Проверить остаточные legacy test projects (включая Chat.Agents.Domain.Tests) и подтвердить отсутствие неучтённых Fact/Theory rows.
-2. Составить фактический consumer/route inventory Chat.Api и split storage; не объявлять legacy неиспользуемым только из-за новых сервисов.
-3. После полного TC-FULL подготовить cross-service smoke/rollback и отдельно решать прекращение трафика и вывод legacy. CD pipeline выполняет smoke/front-e2e.
+1. Полный TC-FULL и source consumer/storage inventory завершены; legacy не объявляется неиспользуемым и не выводится этим планом.
+2. CD выполняет smoke/front-e2e; перед cutover обязательны external consumer census, rendered gateway, physical dataset preflight и rollback drill из `docs/Discovery/legacy-consumer-inventory.md`.
+3. Прекращение трафика, single-writer switch, rollback window и удаление legacy остаются отдельными решениями; dev/prod этой работой не менялись.
 
 Если baseline выявляет расхождение документации и кода, источником переносимого поведения служит фактический .NET-код плюс действующие ADR; изменение поведения выносится отдельным пунктом, а не прячется в порт.

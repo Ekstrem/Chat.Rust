@@ -10,7 +10,7 @@ pub use queries::AgentQueries;
 
 use std::sync::Arc;
 
-use agents_domain::Agents;
+use agents_domain::{Agents, AgentsContractMode};
 use agents_domain_services::AggregateProvider;
 use agents_storage::{PostgresAgentsStore, RegistryEventHub, RegistryEventLog};
 use dtf_eventbus_inmemory::InMemoryEventBus;
@@ -26,6 +26,13 @@ pub struct AgentServices {
 
 impl AgentServices {
     pub async fn build(store: Arc<PostgresAgentsStore>) -> Result<Self, RepositoryError> {
+        Self::build_with_mode(store, AgentsContractMode::Split).await
+    }
+
+    pub async fn build_with_mode(
+        store: Arc<PostgresAgentsStore>,
+        mode: AgentsContractMode,
+    ) -> Result<Self, RepositoryError> {
         store.migrate().await?;
         let bus = Arc::new(InMemoryEventBus::<Agents>::new());
         bus.subscribe(Arc::new(store.durable_handler()))
@@ -35,7 +42,7 @@ impl AgentServices {
             .await
             .map_err(|error| RepositoryError::Failure(error.to_string()))?;
 
-        let provider = Arc::new(AggregateProvider::new(store.repository(), bus));
+        let provider = Arc::new(AggregateProvider::new(store.repository(), bus, mode));
         let commands = AgentCommands::new(
             provider,
             store.repository(),

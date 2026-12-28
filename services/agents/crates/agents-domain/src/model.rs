@@ -2,7 +2,7 @@ use dtf_seedworks::{uuid::Uuid, AnemicModel};
 
 use crate::{AgentRoot, AgentState, SessionBinding};
 
-#[derive(Debug, Clone, AnemicModel)]
+#[derive(Debug, Clone, PartialEq, Eq, AnemicModel)]
 #[bounded_context = "crate::Agents"]
 #[anemic_model(empty = "is_default")]
 pub struct AgentAnemicModel {

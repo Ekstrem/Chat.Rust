@@ -8,6 +8,7 @@ on:
 
 env:
   DTF_REF: mrd/dtf-53c806b-pinned
+  DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
 
 jobs:
   verify:
@@ -91,8 +92,14 @@ jobs:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
           ref: ${{ env.DTF_REF }}
           path: DigiTFactory.Rust.Libraries
+      - uses: docker/setup-buildx-action@v3
       - name: Build image
-        run: docker build --build-context dtf-libs=./DigiTFactory.Rust.Libraries -t chat-rust:${{ github.sha }} .
+        run: >-
+          docker buildx build --load
+          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
+          -t chat-rust:${{ github.sha }} .
       - name: Smoke test container
         run: |
           docker run -d --name chat-rust -p 18080:8080 -e CHAT_ALLOW_ANONYMOUS=true chat-rust:${{ github.sha }}
@@ -102,3 +109,22 @@ jobs:
           done
           docker logs chat-rust
           exit 1
+      - name: Build AMD64 OCI archive
+        run: >-
+          docker buildx build --platform linux/amd64
+          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
+          --label org.opencontainers.image.revision=${{ github.sha }}
+          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
+          --output type=oci,dest=artifacts/messages-amd64.oci.tar .
+      - name: Verify OCI manifest and layers
+        run: >-
+          python3 tools/verify_oci_image.py artifacts/messages-amd64.oci.tar
+          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
+          --out artifacts/oci-receipt.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: messages-amd64-oci
+          path: |
+            artifacts/messages-amd64.oci.tar
+            artifacts/oci-receipt.json
+          if-no-files-found: error

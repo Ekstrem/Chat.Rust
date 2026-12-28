@@ -3,6 +3,7 @@ use std::{sync::Arc, time::Duration};
 use agents_application::{
     AgentCommand, AgentServices, DeregisterCommand, RegisterCommand, RemoveCommand,
 };
+use agents_domain::AgentsContractMode;
 use agents_storage::{PostgresAgentsStore, RegistryStoredEvent};
 use axum::{
     body::Body,
@@ -33,7 +34,18 @@ pub async fn build_postgres_app(
     read_pool: sqlx::PgPool,
     auth: AgentsAuth,
 ) -> Result<Router, RepositoryError> {
-    let services = build_services(command_pool, read_pool).await?;
+    let mode = AgentsContractMode::from_env()
+        .map_err(|error| RepositoryError::Failure(error.to_string()))?;
+    build_postgres_app_with_mode(command_pool, read_pool, auth, mode).await
+}
+
+pub async fn build_postgres_app_with_mode(
+    command_pool: sqlx::PgPool,
+    read_pool: sqlx::PgPool,
+    auth: AgentsAuth,
+    mode: AgentsContractMode,
+) -> Result<Router, RepositoryError> {
+    let services = build_services_with_mode(command_pool, read_pool, mode).await?;
     build_app(services, auth)
 }
 
@@ -42,6 +54,18 @@ pub async fn build_services(
     read_pool: sqlx::PgPool,
 ) -> Result<AgentServices, RepositoryError> {
     AgentServices::build(Arc::new(PostgresAgentsStore::new(command_pool, read_pool))).await
+}
+
+pub async fn build_services_with_mode(
+    command_pool: sqlx::PgPool,
+    read_pool: sqlx::PgPool,
+    mode: AgentsContractMode,
+) -> Result<AgentServices, RepositoryError> {
+    AgentServices::build_with_mode(
+        Arc::new(PostgresAgentsStore::new(command_pool, read_pool)),
+        mode,
+    )
+    .await
 }
 
 pub fn build_app(services: AgentServices, auth: AgentsAuth) -> Result<Router, RepositoryError> {

@@ -1,0 +1,49 @@
+{
+  "source": "Chat@af970aeb3aaa2ea550213a4a21487460711341fb/src/Chat.Agents.Domain.Tests",
+  "dotnetBaseline": {
+    "command": "dotnet run --project src/Chat.Agents.Domain.Tests/Chat.Agents.Domain.Tests.csproj --configuration Release",
+    "passed": 21,
+    "failed": 0,
+    "skipped": 0,
+    "notRun": 0
+  },
+  "mapping": {
+    "methods": 15,
+    "cases": 21,
+    "mapped": 19,
+    "approvedExclusions": 2,
+    "covered": 21,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0
+  },
+  "contractDecision": {
+    "approvedBy": "owner direct answer: Split 400 + legacy opt-in",
+    "environment": "CHAT_CONTRACT_MODE=split|legacy",
+    "default": "split",
+    "legacyCase": "DeregisterSession_WhenAgentDoesNotExist_ShouldReturnNoOpSuccess",
+    "execution": "domain 11/11 PASS; real PostgreSQL HTTP split/legacy/no-writes/retry 1/1 PASS"
+  },
+  "exclusions": [
+    {
+      "case": "RegisterSession_WhenSameBindingRepeated_ShouldReturnNoOpSuccess",
+      "assertion": "Assert.Same(previous, Model(result))",
+      "approvedBy": "owner direct answer: Разрешить 2 exclusions",
+      "scope": "CLR reference identity only; Success, empty diff, Version and correlation assertions executed"
+    },
+    {
+      "case": "DeregisterSession_WhenAlreadyUnbound_ShouldReturnNoOpSuccess",
+      "assertion": "Assert.Same(unbound, Model(result))",
+      "approvedBy": "owner direct answer: Разрешить 2 exclusions",
+      "scope": "CLR reference identity only; Success, empty diff and Version assertions executed"
+    }
+  ],
+  "rustExecution": {
+    "agentsDomainPassed": 11,
+    "targetedPostgresPassed": 1,
+    "targetedPostgresFailed": 0,
+    "fullAgentsGates": "fmt clippy-D-warnings build test PASS"
+  },
+  "matrix": "../legacy-test-case-parity.md",
+  "scope": "legacy Agents domain source parity; not dev/prod deployment or consumer cutover"
+}

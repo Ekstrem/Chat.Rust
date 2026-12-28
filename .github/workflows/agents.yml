@@ -83,6 +83,12 @@ jobs:
       - name: PostgreSQL resilience
         working-directory: services/agents
         run: cargo test -p agents-tests --test resilience --locked -- --ignored --test-threads=1
+      - name: PostgreSQL projection, legacy authorization and migrations
+        working-directory: services/agents
+        run: >-
+          cargo test -p agents-tests --test projection_compat
+          --test legacy_authorization_parity --test session_uniqueness_migration
+          --locked -- --ignored --test-threads=1
 
   differential:
     runs-on: ubuntu-latest

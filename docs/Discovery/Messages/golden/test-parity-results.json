@@ -33,13 +33,14 @@
   "rustExecution": {
     "fullMessagesGates": "PASS",
     "fullAccessControlAgentsBoardGates": "PASS",
-    "messagesPostgresPassed": 57,
+    "messagesPostgresPassed": 56,
+    "messagesIncludingReplicaPassed": 57,
     "accessControlPostgresPassed": 12,
-    "agentsPostgresPassed": 22,
+    "agentsPostgresPassed": 23,
     "boardPostgresPassed": 13,
-    "allWorkspacesPostgresPassed": 103,
+    "allWorkspacesPostgresPassed": 104,
     "replicaPassed": 1,
-    "totalPostgresPassed": 104,
+    "totalPostgresPassed": 105,
     "totalFailed": 0
   },
   "scope": "complete Messages current and legacy source test-case coverage with actual local/PostgreSQL evidence; global legacy consumer inventory and final external pipeline remain separate"

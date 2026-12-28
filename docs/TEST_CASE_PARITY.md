@@ -30,9 +30,17 @@
 
 | Сервис | .NET baseline | Состояние поимённой сверки |
 |---|---|---|
-| AccessControl | Split Domain 40/40; legacy Domain 40/40; API Fact 1/1 PASS | [Завершённая матрица](Discovery/AccessControl/test-case-parity.md): **65/65 methods, 81/81 cases Mapped**; Missing=Unreviewed=Unexecuted=0. Rust Domain 36/36 + 6/6 PG PASS |
-| Agents | Domain 21/21 PASS; Integration 12/12 PASS через прямой runner | [Завершённая матрица](Discovery/Agents/test-case-parity.md): **33/33 covered** = 32 Mapped + 1 owner-approved .NET-only GC exclusion; Missing=Unreviewed=Unexecuted=0. 15/15 PG + 42/42 differential PASS |
+| AccessControl | Split Domain 40/40; legacy Domain 40/40; API Fact 1/1 PASS | [Завершённая матрица](Discovery/AccessControl/test-case-parity.md): **65/65 methods, 81/81 cases Mapped**; Missing=Unreviewed=Unexecuted=0. Rust Domain 36/36 + **12/12 PG** PASS |
+| Agents | Standalone Domain 21/21 + Integration 12/12; legacy Domain 21/21 PASS | [Standalone](Discovery/Agents/test-case-parity.md): **33/33 Covered** = 32 Mapped + 1 GC exclusion. [Legacy](Discovery/Agents/legacy-test-case-parity.md): **21/21 Covered** = 19 Mapped + 2 CLR Assert.Same exclusions. **23/23 PG** + 42/42 differential PASS |
 | Board | Integration **12 methods / 15 cases**, direct runner **15/15 PASS** на PostgreSQL | [Завершённая исходная матрица](Discovery/Board/test-case-parity.md): **15/15 cases Mapped**, Missing=Unreviewed=Unexecuted=0. Rust **13/13 regression + 22/22 differential PASS** |
-| Messages/legacy consumers | **289/289 PASS**: Domain 71+65, current Integration 5, legacy API 47, legacy Integration 101 | **289/289 cases Covered** (147/148 legacy Mapped + 1 owner-approved .NET-only metrics exclusion). Missing=Unreviewed=Unexecuted=0. Messages **57/57 PG** incl. replica; полные gates PASS |
+| Messages/legacy consumers | **289/289 PASS**: Domain 71+65, current Integration 5, legacy API 47, legacy Integration 101 | **289/289 cases Covered** = 288 Mapped + 1 owner-approved metrics exclusion. Missing=Unreviewed=Unexecuted=0. Messages **56/56 PG + 1/1 replica**; полные gates PASS |
 
-Матрица пополняется на каждом implementation slice, а финальный отчёт создаётся после Board и миграции потребителей. До этого все строки считаются незавершёнными, даже если соответствующие Rust suites уже зелёные.
+## Финальный source-case итог
+
+Инвентаризированы ровно **12 .NET test projects** по `<IsTestProject>`, xUnit и `Microsoft.NET.Test.Sdk`; дополнительных test projects в pinned `src/` не найдено. Source cases включают normalized duplicate legacy suites как отдельные исходные строки, а не как независимые требования.
+
+**439/439 Covered = 435 Mapped + 4 owner-approved exclusions**: AccessControl 81, Agents standalone 33 + legacy 21, Board 15, Messages 289. По всем обязательным строкам **Missing=Unreviewed=Unexecuted=0**. Exclusions: один .NET GC, два CLR `Assert.Same`, один case с CLR/Kestrel metric families; fictitious Rust values не создаются.
+
+Полные Cargo gates четырёх workspaces PASS. Все ignored suites выполнены: Messages 56 + AccessControl 12 + Agents 23 + Board 13 = **104/104**, отдельная 3-node replica **1/1**, итого **105/105 PASS**. Machine summary — [test-parity-results.json](Discovery/test-parity-results.json).
+
+Consumer migration/cutover не подменяется этим результатом: фактический source inventory и rollback ограничения находятся в [legacy-consumer-inventory.md](Discovery/legacy-consumer-inventory.md); внешние smoke/front-e2e и cutover выполняет CD по отдельным полномочиям.

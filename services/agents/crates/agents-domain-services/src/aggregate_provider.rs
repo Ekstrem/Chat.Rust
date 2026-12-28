@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use agents_domain::{AgentAggregate, AgentAnemicModel, Agents, Aggregate};
+use agents_domain::{AgentAggregate, AgentAnemicModel, Agents, AgentsContractMode, Aggregate};
 use dtf_seedworks::{AnemicModelRepository, EventBus, RepositoryError};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -24,16 +24,19 @@ impl AggregateCompletion {
 pub struct AggregateProvider {
     repository: Arc<dyn AnemicModelRepository<Agents, AgentAnemicModel>>,
     event_bus: Arc<dyn EventBus<Agents>>,
+    mode: AgentsContractMode,
 }
 
 impl AggregateProvider {
     pub fn new(
         repository: Arc<dyn AnemicModelRepository<Agents, AgentAnemicModel>>,
         event_bus: Arc<dyn EventBus<Agents>>,
+        mode: AgentsContractMode,
     ) -> Self {
         Self {
             repository,
             event_bus,
+            mode,
         }
     }
 
@@ -66,7 +69,8 @@ impl AggregateProvider {
         let (sender, receiver) = oneshot::channel();
         let adapter: Arc<dyn AggregateObserver<Agents, AgentAnemicModel>> =
             Arc::new(BusAdapter::new(self.event_bus.clone(), sender));
-        let aggregate: Arc<dyn AgentAggregate> = Arc::new(Aggregate::create_instance(model));
+        let aggregate: Arc<dyn AgentAggregate> =
+            Arc::new(Aggregate::create_instance_with_mode(model, self.mode));
         let notifier = Notifier::create(aggregate, vec![adapter]);
         (Arc::new(notifier), AggregateCompletion { receiver })
     }

@@ -26,6 +26,9 @@
     "postgresHttpPassed": 2,
     "postgresGrpcPassed": 1,
     "postgresStoragePassed": 3,
+    "postgresLegacyAuthorizationPassed": 5,
+    "postgresMigrationsPassed": 1,
+    "postgresTotalPassed": 12,
     "postgresFailed": 0,
     "fullAccessControlGates": "PASS",
     "agentsBoardMessagesRegressionGates": "PASS"

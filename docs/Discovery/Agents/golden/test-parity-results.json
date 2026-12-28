@@ -1,11 +1,13 @@
 {
   "sourceBase": "9cfe96847867b6f41703e63ed9332ff3e1e0e008",
   "postgres": {
-    "http": 6,
+    "http": 7,
     "grpc": 1,
     "storage": 5,
+    "legacyAuthorization": 6,
     "resilience": 3,
-    "totalPassed": 15,
+    "sessionUniquenessMigration": 1,
+    "totalPassed": 23,
     "failed": 0
   },
   "differential": {
@@ -44,5 +46,20 @@
     "accessControlRegression": "PASS",
     "messagesRegression": "PASS"
   },
-  "scope": "complete Agents .NET test-case mapping and actual local/CI fixtures; global TC-FULL for other services remains open"
+  "legacyDomain": {
+    "receipt": "legacy-test-parity-results.json",
+    "cases": 21,
+    "mapped": 19,
+    "approvedExclusions": 2,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0
+  },
+  "allWorkspacesPostgres": {
+    "commonPassed": 104,
+    "replicaPassed": 1,
+    "totalPassed": 105,
+    "failed": 0
+  },
+  "scope": "complete standalone and legacy Agents .NET test-case mapping and actual local fixtures; external cutover remains separate"
 }

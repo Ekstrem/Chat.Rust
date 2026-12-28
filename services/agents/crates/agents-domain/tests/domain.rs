@@ -1,5 +1,6 @@
 use agents_domain::{
-    AgentAggregate, AgentAnemicModel, AgentResult, Aggregate, DomainOperationResult,
+    AgentAggregate, AgentAnemicModel, AgentResult, AgentState, AgentsContractMode, Aggregate,
+    DomainOperationResult,
 };
 use dtf_seedworks::{uuid::Uuid, AnemicModel, CommandToAggregate};
 
@@ -40,6 +41,50 @@ fn assert_exception(result: &AgentResult, expected: &str) {
         "{:?}",
         result.reasons()
     );
+}
+
+#[test]
+fn contract_mode_parses_only_exact_split_and_legacy_values() {
+    assert_eq!(AgentsContractMode::default(), AgentsContractMode::Split);
+    assert_eq!(
+        AgentsContractMode::parse("split"),
+        Ok(AgentsContractMode::Split)
+    );
+    assert_eq!(
+        AgentsContractMode::parse("legacy"),
+        Ok(AgentsContractMode::Legacy)
+    );
+    for invalid in [
+        "", "Split", "Legacy", " split", "split ", " legacy", "legacy ",
+    ] {
+        assert!(
+            AgentsContractMode::parse(invalid).is_err(),
+            "unexpected accepted mode {invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn legacy_missing_identity_deregister_is_an_exact_successful_noop() {
+    let initial = AgentAnemicModel::default_empty(Uuid::new_v4());
+    let command = command("DeregisterSession", "@BE@Chat", 1_000);
+    let split = Aggregate::create_instance(initial.clone()).deregister_session(&command);
+    assert_exception(&split, "product/role");
+
+    let legacy = Aggregate::create_instance_with_mode(initial.clone(), AgentsContractMode::Legacy)
+        .deregister_session(&command);
+    assert_eq!(legacy.result(), DomainOperationResult::Success);
+    assert_eq!(model(&legacy), initial);
+    assert!(legacy.reasons().is_empty());
+    assert!(legacy.changed_value_objects().is_empty());
+    assert!(!legacy.is_publishable());
+    assert!(legacy.try_event().is_err());
+
+    let mut removed = initial;
+    removed.state = AgentState::removed();
+    let removed_result = Aggregate::create_instance_with_mode(removed, AgentsContractMode::Legacy)
+        .deregister_session(&command);
+    assert_exception(&removed_result, "Removed");
 }
 
 #[test]

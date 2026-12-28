@@ -19,6 +19,8 @@ Service name `chat-agents` и существующие routes не меняют�
 
 Rollback — возврат предыдущего .NET image после drain нового writer. Не выполнять деструктивный EF `Down`. Schema должна оставаться additive/backward-compatible; данные Rust replay-ятся .NET без преобразования.
 
+Если включён `CHAT_CONTRACT_MODE=legacy`, rollback на standalone .NET/Rust split меняет missing deregister с 200/no-op на 400. До вывода таких consumers сохранять legacy mode на всём rollback window; отсутствие события/no-op не требует data reconciliation.
+
 ## Немедленные rollback triggers
 
 - auth/status/differential mismatch, 2xx при deny или раскрытие SessionId в public list;

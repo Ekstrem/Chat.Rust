@@ -82,6 +82,11 @@ jobs:
       - name: PostgreSQL gRPC
         working-directory: services/access-control
         run: cargo test -p access-control-tests --test grpc_api --locked -- --ignored --test-threads=1
+      - name: PostgreSQL legacy authorization and migrations
+        working-directory: services/access-control
+        run: >-
+          cargo test -p access-control-tests --test legacy_authorization_parity
+          --test migrations --locked -- --ignored --test-threads=1
 
   differential:
     runs-on: ubuntu-latest

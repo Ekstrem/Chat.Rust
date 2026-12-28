@@ -2,10 +2,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use dtf_seedworks::{
     uuid::Uuid, Aggregate as AggregateContract, AggregateOperation, AggregateResult, AnemicModel,
-    CommandToAggregate, ValueObjectMap,
+    BusinessOperationData, CommandToAggregate, DomainEventData, DomainOperationResult,
+    EventUnavailable, ValueObjectMap,
 };
 
 use crate::{
+    contract_mode::AgentsContractMode,
     specifications::{
         AgentIdentityValidator, AgentRootValidator, NotRemovedValidator, SessionBindingValidator,
         VersionValidator,
@@ -13,7 +15,54 @@ use crate::{
     AgentAnemicModel, AgentRoot, AgentState, Agents, SessionBinding,
 };
 
-pub type AgentResult = AggregateResult<Agents, AgentAnemicModel>;
+pub struct AgentResult {
+    inner: AggregateResult<Agents, AgentAnemicModel>,
+    publishable: bool,
+}
+
+impl AgentResult {
+    fn without_event(inner: AggregateResult<Agents, AgentAnemicModel>) -> Self {
+        Self {
+            inner,
+            publishable: false,
+        }
+    }
+
+    pub fn result(&self) -> DomainOperationResult {
+        self.inner.result()
+    }
+
+    pub fn reasons(&self) -> &[String] {
+        self.inner.reasons()
+    }
+
+    pub fn business_operation_data(&self) -> &BusinessOperationData<Agents, AgentAnemicModel> {
+        self.inner.business_operation_data()
+    }
+
+    pub fn changed_value_objects(&self) -> ValueObjectMap {
+        self.inner.changed_value_objects()
+    }
+
+    pub fn is_publishable(&self) -> bool {
+        self.publishable && self.inner.is_publishable()
+    }
+
+    pub fn try_event(&self) -> Result<DomainEventData<Agents>, EventUnavailable> {
+        if self.is_publishable() {
+            self.inner.try_event()
+        } else {
+            Err(EventUnavailable)
+        }
+    }
+}
+
+impl From<AggregateResult<Agents, AgentAnemicModel>> for AgentResult {
+    fn from(inner: AggregateResult<Agents, AgentAnemicModel>) -> Self {
+        let publishable = inner.is_publishable();
+        Self { inner, publishable }
+    }
+}
 
 pub trait AgentAggregate: AggregateContract<Agents> {
     fn model(&self) -> &AgentAnemicModel;
@@ -30,11 +79,16 @@ pub trait AgentAggregate: AggregateContract<Agents> {
 
 pub struct Aggregate {
     model: AgentAnemicModel,
+    mode: AgentsContractMode,
 }
 
 impl Aggregate {
     pub fn create_instance(model: AgentAnemicModel) -> Self {
-        Self { model }
+        Self::create_instance_with_mode(model, AgentsContractMode::default())
+    }
+
+    pub fn create_instance_with_mode(model: AgentAnemicModel, mode: AgentsContractMode) -> Self {
+        Self { model, mode }
     }
 
     fn candidate(
@@ -140,11 +194,14 @@ impl AgentAggregate for Aggregate {
             .validate_command::<SessionBindingValidator>()
             .with_command_validator(version_rule)
             .without_state_assertions()
+            .into()
     }
 
     fn deregister_session(&self, command: &CommandToAggregate) -> AgentResult {
+        let missing_identity = !self.model.root.has_identity();
+        let legacy_missing = self.mode == AgentsContractMode::Legacy && missing_identity;
         let already_unbound = self.model.state.is_unbound() && self.model.binding().is_none();
-        let no_op = !self.model.root.has_identity() || already_unbound;
+        let no_op = missing_identity || already_unbound;
         let (version, mut version_rule) = self.version(command);
         if no_op {
             version_rule = VersionValidator::new(true);
@@ -160,12 +217,22 @@ impl AgentAggregate for Aggregate {
                 self.model.root.clone(),
             )
         };
-        AggregateOperation::<Agents>::commit(&self.model, candidate)
-            .validate_command::<NotRemovedValidator>()
-            .validate_command::<AgentRootValidator>()
+        let operation = AggregateOperation::<Agents>::commit(&self.model, candidate)
+            .validate_command::<NotRemovedValidator>();
+        let operation = if legacy_missing {
+            operation
+        } else {
+            operation.validate_command::<AgentRootValidator>()
+        };
+        let result = operation
             .validate_command::<SessionBindingValidator>()
             .with_command_validator(version_rule)
-            .without_state_assertions()
+            .without_state_assertions();
+        if legacy_missing {
+            AgentResult::without_event(result)
+        } else {
+            result.into()
+        }
     }
 
     fn remove_agent(&self, command: &CommandToAggregate) -> AgentResult {
@@ -183,5 +250,6 @@ impl AgentAggregate for Aggregate {
             .validate_command::<SessionBindingValidator>()
             .with_command_validator(version_rule)
             .without_state_assertions()
+            .into()
     }
 }

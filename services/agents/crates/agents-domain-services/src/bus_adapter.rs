@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use agents_domain::{AgentAnemicModel, AgentResult, Agents};
-use dtf_seedworks::{AggregateResult, DomainEventData, EventBus};
+use dtf_seedworks::{DomainEventData, EventBus};
 use tokio::sync::oneshot;
 
 use crate::DomainServicesError;
@@ -14,7 +14,7 @@ where
     BC: dtf_seedworks::BoundedContext,
     M: dtf_seedworks::AnemicModel<BC>,
 {
-    fn on_next(&self, result: &AggregateResult<BC, M>);
+    fn on_next(&self, result: &AgentResult);
 }
 
 pub struct BusAdapter {
