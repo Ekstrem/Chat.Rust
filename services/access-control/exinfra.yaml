@@ -4,7 +4,7 @@
 name: chat-accesscontrol
 kind: http
 display: Chat AccessControl (Rust)
-build: { dockerfile: Dockerfile, context: ".." }
+build: { dockerfile: Dockerfile, context: "../.." }
 port: 8080
 service_port: 8092
 health: { shallow: /hc, deep: /health/deep }
