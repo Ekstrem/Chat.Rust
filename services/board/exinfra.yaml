@@ -4,7 +4,7 @@
 name: chat-board
 kind: http
 display: Chat Board (Rust)
-build: { dockerfile: Dockerfile, context: ".." }
+build: { dockerfile: Dockerfile, context: "../.." }
 port: 8080
 service_port: 80
 health: { shallow: /hc, deep: /health/deep }
