@@ -5,7 +5,7 @@
 name: chat-messages
 kind: http
 display: Chat Messages (Rust)
-build: { dockerfile: Dockerfile, context: ".." }        # РєРѕРЅС‚РµРєСЃС‚ вЂ” РєРѕСЂРµРЅСЊ workspace (crates/ + Cargo.lock)
+build: { dockerfile: Dockerfile, context: "../.." }        # РєРѕРЅС‚РµРєСЃС‚ вЂ” РєРѕСЂРµРЅСЊ workspace (crates/ + Cargo.lock)
 health: { shallow: /hc, deep: /health/deep }                 # РґРѕ РґРѕР±Р°РІР»РµРЅРёСЏ /health/deep РІ chat-api (Р·Р°РґР°С‡Р° @MRD)
 replicas: { test: 1, stage: 1, prod: 1 }
 security: edge
