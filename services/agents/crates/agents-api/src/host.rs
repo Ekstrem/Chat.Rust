@@ -20,7 +20,8 @@ use axum::{
 use dtf_seedworks::RepositoryError;
 
 use crate::{
-    AgentCommandRequest, AgentsAuth, AgentsMetrics, ProductQuery, ProductRoleQuery, RegisterRequest,
+    deep_health::DeepHealth, AgentCommandRequest, AgentsAuth, AgentsMetrics, ProductQuery,
+    ProductRoleQuery, RegisterRequest,
 };
 
 #[derive(Clone)]
@@ -45,8 +46,13 @@ pub async fn build_postgres_app_with_mode(
     auth: AgentsAuth,
     mode: AgentsContractMode,
 ) -> Result<Router, RepositoryError> {
+    // Deep health keeps its own handles; the store takes the pools themselves.
+    let deep = DeepHealth::default()
+        .postgres("postgres_command", command_pool.clone())
+        .postgres("postgres_read", read_pool.clone())
+        .router();
     let services = build_services_with_mode(command_pool, read_pool, mode).await?;
-    build_app(services, auth)
+    build_app(services, auth).map(|router| router.merge(deep))
 }
 
 pub async fn build_services(

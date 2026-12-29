@@ -1,6 +1,7 @@
 //! AccessControl HTTP API.
 
 mod contracts;
+mod deep_health;
 pub mod grpc;
 mod host;
 mod jwt;

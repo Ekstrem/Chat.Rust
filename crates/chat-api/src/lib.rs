@@ -2,6 +2,7 @@
 
 mod budget_cqrs;
 mod controllers;
+mod deep_health;
 mod identity;
 mod jwt;
 mod metrics;
@@ -26,6 +27,7 @@ pub use budget_cqrs::{
     build_budget_cqrs_host, build_cqrs_command_host, BudgetCqrsHost, BudgetCqrsOptions,
     BudgetCqrsSecurity,
 };
+pub use deep_health::DeepHealth;
 pub use identity::{BudgetCqrsAuth, BudgetCqrsAuthError};
 pub use replica_query::{build_replica_query_host, ReplicaQueryHost};
 
@@ -75,6 +77,8 @@ pub async fn build_single_app(allow_anonymous: bool) -> Router {
         auth: identity::AuthPolicy::LegacyHeaders { allow_anonymous },
         access_verdict: None,
     })
+    // No infrastructure behind the in-memory profile: deep health is trivially ready.
+    .merge(DeepHealth::default().router())
 }
 
 /// Builds the same HTTP contract over PostgreSQL Event Store and Read Store.
@@ -85,6 +89,10 @@ pub async fn build_postgres_app(
     read_pool: sqlx::PgPool,
     allow_anonymous: bool,
 ) -> Result<Router, dtf_seedworks::RepositoryError> {
+    let deep = DeepHealth::default()
+        .postgres("postgres_command", command_pool.clone())
+        .postgres("postgres_read", read_pool.clone())
+        .router();
     let store = PostgresChatStore::new(command_pool, read_pool);
     store.migrate().await?;
     let bus = Arc::new(InMemoryEventBus::<Chat>::new());
@@ -107,5 +115,6 @@ pub async fn build_postgres_app(
         notifications: None,
         auth: identity::AuthPolicy::LegacyHeaders { allow_anonymous },
         access_verdict: None,
-    }))
+    })
+    .merge(deep))
 }

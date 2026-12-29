@@ -1,6 +1,7 @@
 //! Agents HTTP API (registry SSE and gRPC are separate slices).
 
 mod contracts;
+mod deep_health;
 mod host;
 mod jwt;
 mod metrics;

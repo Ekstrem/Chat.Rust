@@ -22,8 +22,9 @@ use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{EventBusConsumer, RepositoryError};
 
 use crate::{
-    AccessAuth, AccessGrantRequest, AccessIdentity, AccessMetrics, DelegateRequest,
-    ProductRoleQuery, RevokeDelegationRequest, SetManagersRequest, ThrottleRequest, VerdictRequest,
+    deep_health::DeepHealth, AccessAuth, AccessGrantRequest, AccessIdentity, AccessMetrics,
+    DelegateRequest, ProductRoleQuery, RevokeDelegationRequest, SetManagersRequest,
+    ThrottleRequest, VerdictRequest,
 };
 
 #[derive(Clone)]
@@ -37,8 +38,13 @@ pub async fn build_postgres_app(
     read_pool: sqlx::PgPool,
     auth: AccessAuth,
 ) -> Result<Router, RepositoryError> {
+    // Deep health keeps its own handles; the store takes the pools themselves.
+    let deep = DeepHealth::default()
+        .postgres("postgres_command", command_pool.clone())
+        .postgres("postgres_read", read_pool.clone())
+        .router();
     let services = build_services(command_pool, read_pool).await?;
-    build_app(services, auth)
+    build_app(services, auth).map(|router| router.merge(deep))
 }
 
 pub async fn build_services(

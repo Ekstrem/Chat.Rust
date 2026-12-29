@@ -20,7 +20,7 @@ use crate::{
     identity::{AuthPolicy, BudgetCqrsAuth, BudgetCqrsAuthError},
     metrics::{observe_http, MessagesMetrics, MeteredAccessVerdictClient},
     notifications::NotificationService,
-    AppState,
+    AppState, DeepHealth,
 };
 
 /// The authenticated profile always has an AccessControl verdict port. The
@@ -132,6 +132,10 @@ async fn build_host(
     let metrics = MessagesMetrics::new()
         .map_err(|error| RepositoryError::Failure(error.to_string()))?
         .with_pools(command_pool.clone(), read_pool.clone());
+    let deep = DeepHealth::default()
+        .postgres("postgres_command", command_pool.clone())
+        .postgres("postgres_read", read_pool.clone())
+        .router();
     let log = IntegrationEventLog::new(read_pool.clone());
     let storage = PostgresChatStore::new(command_pool, read_pool);
     storage.migrate().await?;
@@ -191,12 +195,16 @@ async fn build_host(
         access_verdict,
     };
     let router = if let Some(notifications) = &notifications {
-        controllers::router(state).route_layer(middleware::from_fn_with_state(
-            notifications.metrics().clone(),
-            observe_http,
-        ))
+        controllers::router(state)
+            .route_layer(middleware::from_fn_with_state(
+                notifications.metrics().clone(),
+                observe_http,
+            ))
+            .merge(deep)
     } else {
-        controllers::command_routes(state).merge(controllers::health_routes())
+        controllers::command_routes(state)
+            .merge(controllers::health_routes())
+            .merge(deep)
     };
     Ok(BudgetCqrsHost {
         router,

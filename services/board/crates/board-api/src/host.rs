@@ -10,7 +10,10 @@ use board_indexer::{poll_once, BoardIndexer};
 use board_storage::{BoardError, BoardStore};
 use serde::Deserialize;
 
-use crate::jwt::{Identity, JwtVerifier};
+use crate::{
+    deep_health::DeepHealth,
+    jwt::{Identity, JwtVerifier},
+};
 
 #[derive(Clone)]
 struct AppState {
@@ -27,10 +30,19 @@ pub fn build_app(
 ) -> Result<Router, String> {
     let state = AppState {
         store,
-        options,
+        options: options.clone(),
         codec: BoardCursorCodec::new(signing_key).map_err(|error| error.to_string())?,
         jwt: JwtVerifier::new(signing_key)?,
     };
+    // Deep health probes the read store and every configured Git source exactly as the poller reads it.
+    let mut deep = DeepHealth::default().postgres("postgres", state.store.pool().clone());
+    for (product, project) in &options.projects {
+        deep = deep.git(
+            format!("git_{product}"),
+            project.repository_path.clone(),
+            project.branch.clone(),
+        );
+    }
     Ok(Router::new()
         .route("/api/boards/{product}/cards", get(cards))
         .route("/api/boards/{product}/my-actions", get(my_actions))
@@ -40,7 +52,8 @@ pub fn build_app(
             "/health",
             get(|| async { Json(serde_json::json!({"status":"ok"})) }),
         )
-        .with_state(state))
+        .with_state(state)
+        .merge(deep.router()))
 }
 
 #[derive(Debug, Deserialize)]

@@ -11,7 +11,8 @@ use tokio::net::TcpListener;
 
 use crate::{
     controllers, identity::AuthPolicy, metrics::MessagesMetrics,
-    notifications::NotificationService, BudgetCqrsOptions, BudgetCqrsSecurity, QueryState,
+    notifications::NotificationService, BudgetCqrsOptions, BudgetCqrsSecurity, DeepHealth,
+    QueryState,
 };
 
 pub struct ReplicaQueryHost {
@@ -41,6 +42,9 @@ pub async fn build_replica_query_host(
         auth: AuthPolicy::Budget(security.auth),
         access_verdict: security.access,
     };
+    let deep = DeepHealth::default()
+        .postgres("postgres_query", standby.clone())
+        .router();
     let router = controllers::query_routes(state)
         .route(
             "/health",
@@ -54,7 +58,8 @@ pub async fn build_replica_query_host(
                 }
             }),
         )
-        .merge(controllers::liveness_route());
+        .merge(controllers::liveness_route())
+        .merge(deep);
     Ok(ReplicaQueryHost {
         router,
         notifications,

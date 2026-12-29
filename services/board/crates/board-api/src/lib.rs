@@ -1,6 +1,7 @@
 //! Board standalone read-only HTTP API.
 
 mod config;
+mod deep_health;
 mod host;
 mod jwt;
 

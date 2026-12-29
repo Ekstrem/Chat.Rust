@@ -80,3 +80,26 @@ async fn send_when_durable_append_fails_returns_500_with_command_correlation_id(
         .messages
         .is_empty());
 }
+
+#[tokio::test]
+async fn single_app_serves_liveness_health_and_deep_health() {
+    let app = build_single_app(true).await;
+    for path in ["/hc", "/health", "/health/deep"] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+    let response = app
+        .oneshot(Request::get("/health/deep").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    // The in-memory profile has no infrastructure: deep health is ready with nothing to report.
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "status": "ok", "checks": {} })
+    );
+}
