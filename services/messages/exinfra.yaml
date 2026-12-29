@@ -1,29 +1,33 @@
-# Chat Messages (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅРІРµР№РµСЂР° ExInfra (ADR-0009). РџСѓС‚СЊ: services/messages/exinfra.yaml.
-# РЎС‚Р°РЅРґР°СЂС‚ РїР»Р°С‚С„РѕСЂРјС‹: РєРѕРЅС‚РµР№РЅРµСЂ 8080; liveness /health, readiness /health/deep; РјРµС‚СЂРёРєРё http_requests_total.
-# РЎРїРµС†РёС„РёРєР° (ADR-0007 В§3.1 В«РґС‹СЂРєРёВ», passthrough РІРєР»СЋС‡С‘РЅ РІ conveyor 28.12): Recreate + РґР»РёРЅРЅС‹Р№ startupProbe
-# (replay DTF), РґРІР° РїРѕРґРєР»СЋС‡РµРЅРёСЏ Рє Р‘Р” (command/read), JWT Рё СЃРµСЂРІРёСЃРЅС‹Р№ С‚РѕРєРµРЅ AccessControl вЂ” Р·РЅР°С‡РµРЅРёСЏ РІ SOPS РїР»Р°С‚С„РѕСЂРјС‹.
+# Chat Messages (Rust) — карточка конвейера ExInfra (ADR-0009): services/messages/exinfra.yaml.
+# {env}-плейсхолдеры НЕ поддерживаются render-apps: только literal-имена и короткий DNS (same namespace).
+# Специфика (ADR-0007 §3.1 «дырки», passthrough включён в conveyor 28.12): Recreate + длинный startupProbe
+# (replay DTF), 4 подключения (2 БД, JWT, сервисный токен AccessControl), prod external IP/port.
 name: chat-messages
 kind: http
 display: Chat Messages (Rust)
-build: { dockerfile: Dockerfile, context: "../.." }        # РєРѕРЅС‚РµРєСЃС‚ вЂ” РєРѕСЂРµРЅСЊ workspace (crates/ + Cargo.lock)
-health: { shallow: /hc, deep: /health/deep }                 # РґРѕ РґРѕР±Р°РІР»РµРЅРёСЏ /health/deep РІ chat-api (Р·Р°РґР°С‡Р° @MRD)
+build: { dockerfile: Dockerfile, context: "../.." }
+health: { shallow: /hc, deep: /health/deep }
+port: 8080
+service_port: 8080
 replicas: { test: 1, stage: 1, prod: 1 }
 security: edge
-api: { gravitee: "", direct: true }                     # РїРёР»РѕС‚: Р·Р° edge РЅР°РїСЂСЏРјСѓСЋ (SSE), Р±РµР· APIM
+api: { gravitee: "", direct: true }
+external_ips: [100.88.114.23]
+external_port: 8095
 db:
   template: budgetcqrs
   connections:
     - { env: CHAT_POSTGRES_URL,         role: chat-messages,      key: url }
     - { env: CHAT_READ_POSTGRES_URL,    role: chat-messages-read, key: url }
-    - { env: CHAT_JWT_SIGNING_KEY,      secret: chat-{env},       key: JWT_SIGNING_KEY }
-    - { env: CHAT_ACCESS_CONTROL_TOKEN, secret: chat-{env},       key: SERVICES_ACCESSCONTROL_TOKEN }
+    - { env: CHAT_JWT_SIGNING_KEY,      secret: chat-connections, key: JWT_SIGNING_KEY }
+    - { env: CHAT_ACCESS_CONTROL_TOKEN, secret: chat-connections, key: SERVICES_ACCESSCONTROL_TOKEN }
 env:
   DEPLOYMENT_PROFILE: BudgetCqrs
   AuthMode: required
   CHAT_LISTEN_ADDR: 0.0.0.0:8080
-  CHAT_ACCESS_CONTROL_TRANSPORT: http                    # gRPC вЂ” РІС‚РѕСЂРѕР№ С€Р°Рі cutover (ADR-006)
+  CHAT_ACCESS_CONTROL_TRANSPORT: http
   CHAT_SSE_HEARTBEAT_MS: "15000"
-  Services__AccessControl: http://chat-accesscontrol.chat-{env}.svc:8080/
+  Services__AccessControl: http://chat-accesscontrol:8092/
 metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
 labels: { service: chat-messages, job: chat }
 links: { repo: Ekstrem/Chat.Rust }
@@ -58,7 +62,7 @@ raw:
                 {% endfor %}
               startupProbe: { httpGet: { path: /hc, port: http }, periodSeconds: 5, failureThreshold: 120 }
               livenessProbe:  { httpGet: { path: /hc, port: http }, periodSeconds: 20 }
-              readinessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 5, periodSeconds: 10 }
+              readinessProbe: { httpGet: { path: /health/deep, port: http }, initialDelaySeconds: 5, periodSeconds: 10 }
               resources: {{ size }}
               securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ ALL ] } }
               volumeMounts: [ { name: tmp, mountPath: /tmp } ]
