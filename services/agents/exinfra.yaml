@@ -1,12 +1,12 @@
-# Chat Agents (Rust) — карточка контейнера ExInfra (ADR-0009). Каталог services/agents/.
-# HTTP-контракт паритетен .NET (routes /agents/*, /notifications/stream SSE, тот же JWT). Порт 8091 — прежний edge-порт.
+# Chat Agents (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅС‚РµР№РЅРµСЂР° ExInfra (ADR-0009). РљР°С‚Р°Р»РѕРі services/agents/.
+# HTTP-РєРѕРЅС‚СЂР°РєС‚ РїР°СЂРёС‚РµС‚РµРЅ .NET (routes /agents/*, /notifications/stream SSE, С‚РѕС‚ Р¶Рµ JWT). РџРѕСЂС‚ 8091 вЂ” РїСЂРµР¶РЅРёР№ edge-РїРѕСЂС‚.
 name: chat-agents
 kind: http
 display: Chat Agents (Rust)
 build: { dockerfile: Dockerfile, context: ".." }
 port: 8091
 service_port: 8091
-health: { shallow: /hc, deep: /health }
+health: { shallow: /hc, deep: /health/deep }
 replicas: { test: 1, stage: 1, prod: 1 }
 security: baseline
 api: { gravitee: "", direct: true }
