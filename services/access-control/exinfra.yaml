@@ -1,13 +1,13 @@
-# Chat AccessControl (Rust) — карточка конвейера ExInfra (ADR-0009). Каталог services/access-control/.
-# HTTP-контракт паритетен .NET (routes /access/*, тот же JWT), плюс gRPC-пилот на 127.0.0.1 (localhost-only).
-# Порт 8080 (PORT), Service 8092 — чтобы Messages (Services__AccessControl) и клиенты ходили по прежнему имени/порту.
+# Chat AccessControl (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅРІРµР№РµСЂР° ExInfra (ADR-0009). РљР°С‚Р°Р»РѕРі services/access-control/.
+# HTTP-РєРѕРЅС‚СЂР°РєС‚ РїР°СЂРёС‚РµС‚РµРЅ .NET (routes /access/*, С‚РѕС‚ Р¶Рµ JWT), РїР»СЋСЃ gRPC-РїРёР»РѕС‚ РЅР° 127.0.0.1 (localhost-only).
+# РџРѕСЂС‚ 8080 (PORT), Service 8092 вЂ” С‡С‚РѕР±С‹ Messages (Services__AccessControl) Рё РєР»РёРµРЅС‚С‹ С…РѕРґРёР»Рё РїРѕ РїСЂРµР¶РЅРµРјСѓ РёРјРµРЅРё/РїРѕСЂС‚Сѓ.
 name: chat-accesscontrol
 kind: http
 display: Chat AccessControl (Rust)
 build: { dockerfile: Dockerfile, context: ".." }
 port: 8080
 service_port: 8092
-health: { shallow: /hc, deep: /health }
+health: { shallow: /hc, deep: /health/deep }
 replicas: { test: 1, stage: 1, prod: 1 }
 security: edge
 api: { gravitee: "", direct: true }
