@@ -1,15 +1,15 @@
-# Chat Messages (Rust) — карточка конвейера ExInfra (ADR-0009). Путь: services/messages/exinfra.yaml.
-# Стандарт платформы: контейнер 8080; liveness /health, readiness /health/deep; метрики http_requests_total.
-# Специфика (ADR-0007 §3.1 «дырки», passthrough включён в conveyor 28.12): Recreate + длинный startupProbe
-# (replay DTF), два подключения к БД (command/read), JWT и сервисный токен AccessControl — значения в SOPS платформы.
+# Chat Messages (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅРІРµР№РµСЂР° ExInfra (ADR-0009). РџСѓС‚СЊ: services/messages/exinfra.yaml.
+# РЎС‚Р°РЅРґР°СЂС‚ РїР»Р°С‚С„РѕСЂРјС‹: РєРѕРЅС‚РµР№РЅРµСЂ 8080; liveness /health, readiness /health/deep; РјРµС‚СЂРёРєРё http_requests_total.
+# РЎРїРµС†РёС„РёРєР° (ADR-0007 В§3.1 В«РґС‹СЂРєРёВ», passthrough РІРєР»СЋС‡С‘РЅ РІ conveyor 28.12): Recreate + РґР»РёРЅРЅС‹Р№ startupProbe
+# (replay DTF), РґРІР° РїРѕРґРєР»СЋС‡РµРЅРёСЏ Рє Р‘Р” (command/read), JWT Рё СЃРµСЂРІРёСЃРЅС‹Р№ С‚РѕРєРµРЅ AccessControl вЂ” Р·РЅР°С‡РµРЅРёСЏ РІ SOPS РїР»Р°С‚С„РѕСЂРјС‹.
 name: chat-messages
 kind: http
 display: Chat Messages (Rust)
-build: { dockerfile: Dockerfile, context: ".." }        # контекст — корень workspace (crates/ + Cargo.lock)
-health: { shallow: /hc, deep: /health }                 # до добавления /health/deep в chat-api (задача @MRD)
+build: { dockerfile: Dockerfile, context: ".." }        # РєРѕРЅС‚РµРєСЃС‚ вЂ” РєРѕСЂРµРЅСЊ workspace (crates/ + Cargo.lock)
+health: { shallow: /hc, deep: /health/deep }                 # РґРѕ РґРѕР±Р°РІР»РµРЅРёСЏ /health/deep РІ chat-api (Р·Р°РґР°С‡Р° @MRD)
 replicas: { test: 1, stage: 1, prod: 1 }
 security: edge
-api: { gravitee: "", direct: true }                     # пилот: за edge напрямую (SSE), без APIM
+api: { gravitee: "", direct: true }                     # РїРёР»РѕС‚: Р·Р° edge РЅР°РїСЂСЏРјСѓСЋ (SSE), Р±РµР· APIM
 db:
   template: budgetcqrs
   connections:
@@ -21,7 +21,7 @@ env:
   DEPLOYMENT_PROFILE: BudgetCqrs
   AuthMode: required
   CHAT_LISTEN_ADDR: 0.0.0.0:8080
-  CHAT_ACCESS_CONTROL_TRANSPORT: http                    # gRPC — второй шаг cutover (ADR-006)
+  CHAT_ACCESS_CONTROL_TRANSPORT: http                    # gRPC вЂ” РІС‚РѕСЂРѕР№ С€Р°Рі cutover (ADR-006)
   CHAT_SSE_HEARTBEAT_MS: "15000"
   Services__AccessControl: http://chat-accesscontrol.chat-{env}.svc:8080/
 metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
