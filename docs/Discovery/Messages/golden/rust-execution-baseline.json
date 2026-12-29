@@ -1,0 +1,22 @@
+{
+  "sourceBase": "a7ab61688ee785a18fdf5e81e0552f082d9069ef",
+  "singlePostgres": {
+    "httpBackend": 1,
+    "budgetAuth": 2,
+    "budgetCqrs": 4,
+    "postgresLifecycle": 1,
+    "inboxCursor": 1,
+    "projectionOrder": 1,
+    "dotnetEventStoreCompat": 1,
+    "passed": 11,
+    "failed": 0
+  },
+  "hotStandby": {
+    "replicaQueryPassed": 1,
+    "failed": 0,
+    "nodes": 3
+  },
+  "totalPassed": 12,
+  "totalFailed": 0,
+  "scope": "actual Rust execution before Messages TC-FULL assertion mapping; not proof of .NET case coverage"
+}

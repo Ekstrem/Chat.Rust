@@ -73,6 +73,13 @@ async fn postgres_full_lifecycle_idempotency_and_rebuild() {
             .len(),
         1
     );
+    let unique_index: bool = sqlx::query_scalar(
+        "SELECT indexdef LIKE 'CREATE UNIQUE INDEX%' FROM pg_indexes WHERE schemaname='Commands' AND indexname='IX_DomainEvents_CorrelationToken'",
+    )
+    .fetch_one(store.read_store().pool())
+    .await
+    .unwrap();
+    assert!(unique_index);
 
     let attachment = Uuid::new_v4();
     let added = commands

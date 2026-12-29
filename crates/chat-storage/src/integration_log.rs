@@ -4,7 +4,12 @@
 //! durable domain commit; recovery replays the same translation without clearing
 //! journal rows or changing existing SSE cursors.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+
+use tokio::sync::{mpsc, watch};
 
 use async_trait::async_trait;
 use chat_domain::{Chat, DomainOperationResult, MessageAddressee, MessageRoot};
@@ -59,6 +64,73 @@ impl AddressedIntegrationEvent {
 pub struct StoredIntegrationEvent {
     pub sequence: i64,
     pub payload: AddressedIntegrationEvent,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IntegrationEventEntry {
+    pub id: Uuid,
+}
+
+struct SubscriptionSender {
+    events: mpsc::Sender<IntegrationEventEntry>,
+    done: watch::Sender<bool>,
+}
+
+/// Bounded in-process integration hub matching the legacy 256-slot slow subscriber contract.
+#[derive(Clone, Default)]
+pub struct IntegrationEventHub {
+    subscriptions: Arc<Mutex<HashMap<Uuid, SubscriptionSender>>>,
+}
+
+pub struct IntegrationSubscription {
+    pub id: Uuid,
+    pub receiver: mpsc::Receiver<IntegrationEventEntry>,
+    pub completion: watch::Receiver<bool>,
+}
+
+impl IntegrationEventHub {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn subscribe(&self) -> IntegrationSubscription {
+        let id = Uuid::new_v4();
+        let (events, receiver) = mpsc::channel(256);
+        let (done, completion) = watch::channel(false);
+        self.subscriptions
+            .lock()
+            .expect("integration hub lock")
+            .insert(id, SubscriptionSender { events, done });
+        IntegrationSubscription {
+            id,
+            receiver,
+            completion,
+        }
+    }
+
+    pub fn publish(&self, entry: IntegrationEventEntry) {
+        for subscription in self
+            .subscriptions
+            .lock()
+            .expect("integration hub lock")
+            .values()
+        {
+            if subscription.events.try_send(entry).is_err() {
+                subscription.done.send_replace(true);
+            }
+        }
+    }
+
+    pub fn unsubscribe(&self, id: Uuid) {
+        if let Some(subscription) = self
+            .subscriptions
+            .lock()
+            .expect("integration hub lock")
+            .remove(&id)
+        {
+            subscription.done.send_replace(true);
+        }
+    }
 }
 
 /// The journal lives in the Messages read database and is independent of the
@@ -339,8 +411,26 @@ mod tests {
         let event = committed_send("@DO + @TE@XDiary");
         let pointers = translate(&event);
         assert_eq!(pointers.len(), 2);
+        let repeated = translate(&event);
+        assert_eq!(
+            pointers
+                .iter()
+                .map(|item| item.event_id)
+                .collect::<Vec<_>>(),
+            repeated
+                .iter()
+                .map(|item| item.event_id)
+                .collect::<Vec<_>>()
+        );
+        assert!(pointers.iter().all(|item| item.version == 1_000));
         assert_eq!(serde_json::to_string(&pointers[0]).unwrap(), FIRST);
         assert_eq!(serde_json::to_string(&pointers[1]).unwrap(), SECOND);
+        for pointer in &pointers {
+            let json = serde_json::to_string(pointer).unwrap();
+            assert!(!json.contains("\"text\""));
+            assert!(!json.contains("attachments"));
+            assert!(!json.contains("extendedFields"));
+        }
         let serializer = chat_domain_services::chat_value_object_serializer();
         let saved = DomainEventEntry::from_event(&event, &serializer).unwrap();
         let restored = saved.to_event::<Chat>(&serializer).unwrap();
@@ -368,5 +458,18 @@ mod tests {
         event.result = DomainOperationResult::Success;
         event.command.command_name = "AddAttachment".to_owned();
         assert!(translate(&event).is_empty());
+    }
+
+    #[tokio::test]
+    async fn slow_subscriber_closes_after_256_entries() {
+        let hub = IntegrationEventHub::new();
+        let mut subscription = hub.subscribe();
+        for _ in 0..300 {
+            hub.publish(IntegrationEventEntry { id: Uuid::new_v4() });
+        }
+        assert_eq!(subscription.receiver.len(), 256);
+        while subscription.receiver.try_recv().is_ok() {}
+        assert!(*subscription.completion.borrow());
+        hub.unsubscribe(subscription.id);
     }
 }

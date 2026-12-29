@@ -1,0 +1,44 @@
+{
+  "sourceBase": "a1f90a9df73eed500d594a21727bf1538b505faf",
+  "dotnetBaseline": {
+    "splitDomain": "40/40 PASS",
+    "legacyDomain": "40/40 PASS",
+    "apiFact": "1/1 PASS",
+    "receipt": "test-parity-baseline.json"
+  },
+  "mapping": {
+    "splitMethods": 33,
+    "splitCases": 41,
+    "legacyMethods": 32,
+    "legacyCases": 40,
+    "combinedMethods": 65,
+    "combinedCases": 81,
+    "mappedMethods": 65,
+    "mappedCases": 81,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0,
+    "exclusions": 0
+  },
+  "rustExecution": {
+    "domainPassed": 36,
+    "domainFailed": 0,
+    "postgresHttpPassed": 2,
+    "postgresGrpcPassed": 1,
+    "postgresStoragePassed": 3,
+    "postgresLegacyAuthorizationPassed": 5,
+    "postgresMigrationsPassed": 1,
+    "postgresTotalPassed": 12,
+    "postgresFailed": 0,
+    "fullAccessControlGates": "PASS",
+    "agentsBoardMessagesRegressionGates": "PASS"
+  },
+  "closedGaps": [
+    "same target independent read and write collections with exact counts",
+    "cross-product owner GrantRead on existing aggregate",
+    "service token Rights HTTP 200 product Chat",
+    "explicit Single/count assertions and immediate manager role",
+    "revoked_at None on legacy reissue"
+  ],
+  "scope": "complete split plus legacy AccessControl source test-case mapping and actual local execution; global Messages TC-FULL and external legacy acceptance remain open"
+}

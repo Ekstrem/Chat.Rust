@@ -9,7 +9,8 @@ use chat_storage::{IntegrationEventLog, PostgresChatStore};
 use dtf_eventbus_inmemory::InMemoryEventBus;
 use dtf_seedworks::{
     AnemicModelRepository, AsyncDomainEventHandler, DomainEventData, EventBus, EventBusConsumer,
-    EventHandlerError, EventHandlerRole, RebuildService, RepositoryError,
+    EventBusError, EventBusProducer, EventHandlerError, EventHandlerRole, RebuildService,
+    RepositoryError,
 };
 use sqlx::PgPool;
 use tokio::net::TcpListener;
@@ -17,7 +18,7 @@ use tokio::net::TcpListener;
 use crate::{
     controllers,
     identity::{AuthPolicy, BudgetCqrsAuth, BudgetCqrsAuthError},
-    metrics::{observe_http, MessagesMetrics},
+    metrics::{observe_http, MessagesMetrics, MeteredAccessVerdictClient},
     notifications::NotificationService,
     AppState,
 };
@@ -128,14 +129,15 @@ async fn build_host(
     query_options: Option<BudgetCqrsOptions>,
     security: BudgetCqrsSecurity,
 ) -> Result<BudgetCqrsHost, RepositoryError> {
+    let metrics = MessagesMetrics::new()
+        .map_err(|error| RepositoryError::Failure(error.to_string()))?
+        .with_pools(command_pool.clone(), read_pool.clone());
     let log = IntegrationEventLog::new(read_pool.clone());
     let storage = PostgresChatStore::new(command_pool, read_pool);
     storage.migrate().await?;
     let notifications = if let Some(options) = query_options {
-        let metrics =
-            MessagesMetrics::new().map_err(|error| RepositoryError::Failure(error.to_string()))?;
         Some(
-            NotificationService::new(log.clone(), metrics)
+            NotificationService::new(log.clone(), metrics.clone())
                 .with_heartbeat(options.notification_heartbeat)
                 .with_max_streams(options.max_notification_streams),
         )
@@ -148,29 +150,45 @@ async fn build_host(
     };
 
     let bus = Arc::new(InMemoryEventBus::<Chat>::new());
+    let metered_bus = Arc::new(MeteredEventBus {
+        inner: bus.clone(),
+        metrics: metrics.clone(),
+    });
     // The DTF bus awaits these in subscription order and won't schedule
     // projections if a durable subscriber fails.
-    bus.subscribe(Arc::new(storage.durable_handler()))
+    metered_bus
+        .subscribe_named(Arc::new(storage.durable_handler()), "messages.event-store")
         .await
         .map_err(|error| RepositoryError::Failure(error.to_string()))?;
-    bus.subscribe(Arc::new(DurableIntegrationLog(log.clone())))
+    metered_bus
+        .subscribe_named(
+            Arc::new(DurableIntegrationLog(log.clone())),
+            "messages.integration-log",
+        )
         .await
         .map_err(|error| RepositoryError::Failure(error.to_string()))?;
-    bus.subscribe(Arc::new(storage.projection_handler()))
+    metered_bus
+        .subscribe_named(
+            Arc::new(storage.projection_handler()),
+            "messages.projection",
+        )
         .await
         .map_err(|error| RepositoryError::Failure(error.to_string()))?;
 
     let repository: Arc<dyn AnemicModelRepository<Chat, ChatAnemicModel>> = storage.repository();
-    let event_bus: Arc<dyn EventBus<Chat>> = bus.clone();
+    let event_bus: Arc<dyn EventBus<Chat>> = metered_bus;
     let provider = Arc::new(AggregateProvider::new(repository.clone(), event_bus));
     let queries: Arc<dyn ChatQueryRepository> = Arc::new(storage.read_store().clone());
+    let access_verdict = security.access.map(|access| {
+        Arc::new(MeteredAccessVerdictClient::new(access, metrics)) as Arc<dyn AccessVerdictClient>
+    });
     let state = AppState {
         commands: Arc::new(ChatCommands::new(provider, repository)),
         queries: Arc::new(ChatQueries::new(queries)),
         single_projection_barrier: None,
         notifications: notifications.clone(),
         auth: AuthPolicy::Budget(security.auth),
-        access_verdict: security.access,
+        access_verdict,
     };
     let router = if let Some(notifications) = &notifications {
         controllers::router(state).route_layer(middleware::from_fn_with_state(
@@ -240,6 +258,75 @@ impl BudgetCqrsHost {
 }
 
 struct DurableIntegrationLog(IntegrationEventLog);
+
+struct MeteredEventBus {
+    inner: Arc<InMemoryEventBus<Chat>>,
+    metrics: MessagesMetrics,
+}
+
+impl MeteredEventBus {
+    async fn subscribe_named(
+        &self,
+        handler: Arc<dyn AsyncDomainEventHandler<Chat>>,
+        consumer: &'static str,
+    ) -> Result<(), EventBusError> {
+        self.inner
+            .subscribe(Arc::new(MeteredEventHandler {
+                inner: handler,
+                metrics: self.metrics.clone(),
+                consumer,
+            }))
+            .await
+    }
+}
+
+#[async_trait]
+impl EventBusProducer<Chat> for MeteredEventBus {
+    async fn publish(&self, event: DomainEventData<Chat>) -> Result<(), EventBusError> {
+        let event_type = event.command.command_name.clone();
+        self.inner.publish(event).await?;
+        self.metrics.event_published(&event_type);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl EventBusConsumer<Chat> for MeteredEventBus {
+    async fn subscribe(
+        &self,
+        handler: Arc<dyn AsyncDomainEventHandler<Chat>>,
+    ) -> Result<(), EventBusError> {
+        let consumer = match handler.role() {
+            EventHandlerRole::Durable => "messages.durable",
+            EventHandlerRole::Projection => "messages.projection",
+        };
+        self.subscribe_named(handler, consumer).await
+    }
+}
+
+struct MeteredEventHandler {
+    inner: Arc<dyn AsyncDomainEventHandler<Chat>>,
+    metrics: MessagesMetrics,
+    consumer: &'static str,
+}
+
+#[async_trait]
+impl AsyncDomainEventHandler<Chat> for MeteredEventHandler {
+    fn role(&self) -> EventHandlerRole {
+        self.inner.role()
+    }
+
+    async fn handle(&self, event: Arc<DomainEventData<Chat>>) -> Result<(), EventHandlerError> {
+        let mut measurement = self
+            .metrics
+            .start_consumer(&event.command.command_name, self.consumer);
+        let result = self.inner.handle(event).await;
+        if result.is_ok() {
+            measurement.success();
+        }
+        result
+    }
+}
 
 #[async_trait]
 impl AsyncDomainEventHandler<Chat> for DurableIntegrationLog {

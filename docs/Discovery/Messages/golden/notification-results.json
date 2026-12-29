@@ -1,0 +1,26 @@
+{
+  "sourceBase": "a7ab61688ee785a18fdf5e81e0552f082d9069ef",
+  "storageUnit": {
+    "hubAndTranslation": "PASS",
+    "cases": [
+      "slow_subscriber_closes_after_256_entries",
+      "explicit_recipients_match_dotnet_factory_and_web_json_golden"
+    ]
+  },
+  "notificationsPostgres": {
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      "idle_heartbeat_and_unknown_cursor_match_dotnet",
+      "broken_legacy_entry_is_skipped_and_live_frame_survives",
+      "stream_lives_longer_than_sixty_seconds_with_heartbeat"
+    ]
+  },
+  "budgetRecovery": {
+    "passed": 4,
+    "failed": 0,
+    "byteEquivalentPayload": true
+  },
+  "dotnetCasesCovered": 6,
+  "scope": "actual local storage and PostgreSQL notification evidence; other legacy gaps remain"
+}

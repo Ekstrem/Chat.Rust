@@ -1,0 +1,24 @@
+[package]
+name = "board-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum = "0.8"
+board-api = { path = "../board-api" }
+board-contracts = { path = "../board-contracts" }
+board-indexer = { path = "../board-indexer" }
+board-storage = { path = "../board-storage" }
+chrono.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+http-body-util = "0.1"
+jsonwebtoken = { version = "9.3", default-features = false }
+tower = { version = "0.5", features = ["util"] }

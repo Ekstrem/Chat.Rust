@@ -37,6 +37,7 @@ pub(crate) fn query_routes(state: QueryState) -> Router {
         .route("/messages/read-cursor", get(messages::read_cursor))
         .route("/messages/recent", get(messages::recent))
         .route("/messages/search", get(messages::search))
+        .route("/messages/scan-secrets", get(messages::scan_secrets))
         .route("/messages/last-timestamp", get(messages::last_timestamp));
     if state.notifications.is_some() {
         router = router

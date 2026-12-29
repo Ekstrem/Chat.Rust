@@ -1,0 +1,32 @@
+[package]
+name = "agents-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agents-api = { path = "../agents-api" }
+agents-application = { path = "../agents-application" }
+agents-domain = { path = "../agents-domain" }
+agents-domain-services = { path = "../agents-domain-services" }
+agents-internal-contracts = { path = "../agents-internal-contracts" }
+agents-storage = { path = "../agents-storage" }
+chrono.workspace = true
+dtf-commandrepo-postgres.workspace = true
+dtf-seedworks.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.13.1", default-features = false, features = ["router", "transport", "codegen", "prost", "tls-native-roots", "tls-ring"] }
+uuid.workspace = true
+axum = "0.8"
+bytes = "1"
+h2 = "0.4"
+http-body-util = "0.1"
+jsonwebtoken = { version = "9.3", default-features = false }
+prost = "0.13"
+tower = { version = "0.5", features = ["util"] }

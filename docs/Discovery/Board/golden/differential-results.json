@@ -1,0 +1,687 @@
+{
+  "result": "pass",
+  "source": "real Board.Api and board-api processes; same Git fixture; separate isolated PostgreSQL DBs",
+  "firstSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+  "secondSha": "5c621db8534be151df2849e71d9d0e6c6bcdd808",
+  "dynamicFieldsExcluded": [
+    "snapshot.publishedAt",
+    "snapshot.lastCheckedAt",
+    "traceId"
+  ],
+  "databaseCounts": {
+    "dotnet": "4|6|3",
+    "rust": "4|6|3"
+  },
+  "cases": [
+    {
+      "name": "anonymous",
+      "path": "/api/boards/Chat/cards",
+      "method": "GET",
+      "dotnet": {
+        "status": 401,
+        "body": null
+      },
+      "rust": {
+        "status": 401,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "unbuilt broken manifest",
+      "path": "/api/boards/Broken/cards",
+      "method": "GET",
+      "dotnet": {
+        "status": 503,
+        "body": {
+          "error": "snapshot not built"
+        }
+      },
+      "rust": {
+        "status": 503,
+        "body": {
+          "error": "snapshot not built"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "chat my actions",
+      "path": "/api/boards/Chat/my-actions",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "chat detail",
+      "path": "/api/boards/Chat/cards/BE-001",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "item": {
+            "cardId": "BE-001",
+            "title": "Работа",
+            "status": "В работе",
+            "sourcePath": "cards/BE-001.md",
+            "nextAction": "Исполнить",
+            "nextRole": "@BE",
+            "blockReason": null,
+            "unblockCondition": null,
+            "diagnostic": null
+          }
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "item": {
+            "cardId": "BE-001",
+            "title": "Работа",
+            "status": "В работе",
+            "sourcePath": "cards/BE-001.md",
+            "nextAction": "Исполнить",
+            "nextRole": "@BE",
+            "blockReason": null,
+            "unblockCondition": null,
+            "diagnostic": null
+          }
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "diary my actions",
+      "path": "/api/boards/XDiary/my-actions",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "b90772abc19247248c1ec29f6849264902fd56b98b0f93ba09505bea505e898e",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Другой проект",
+              "status": "В работе",
+              "sourcePath": "diary/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@FE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "b90772abc19247248c1ec29f6849264902fd56b98b0f93ba09505bea505e898e",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Другой проект",
+              "status": "В работе",
+              "sourcePath": "diary/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@FE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "cross product forbidden",
+      "path": "/api/boards/XDiary/cards/BE-001",
+      "method": "GET",
+      "dotnet": {
+        "status": 403,
+        "body": null
+      },
+      "rust": {
+        "status": 403,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "first page",
+      "path": "/api/boards/Chat/cards?limit=1",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": "eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ"
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": "eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "second page",
+      "path": "/api/boards/Chat/cards?limit=1&cursor=eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-002",
+              "title": "Свободна",
+              "status": "ToDo",
+              "sourcePath": "cards/BE-002.md",
+              "nextAction": "Доступна к взятию",
+              "nextRole": null,
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": null
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 1,
+            "commitSha": "de1fe8440cd5f96ebb4d762b86e87e5c32576295",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-002",
+              "title": "Свободна",
+              "status": "ToDo",
+              "sourcePath": "cards/BE-002.md",
+              "nextAction": "Доступна к взятию",
+              "nextRole": null,
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": null
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "cursor filter mismatch",
+      "path": "/api/boards/Chat/my-actions?cursor=eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "Cursor привязан к другому запросу"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "Cursor привязан к другому запросу"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "cursor tamper",
+      "path": "/api/boards/Chat/cards?cursor=eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQx",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "Некорректный cursor (Parameter 'cursor')"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "Некорректный cursor (Parameter 'cursor')"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "cursor cross product",
+      "path": "/api/boards/XDiary/cards?cursor=eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "Cursor привязан к другому запросу"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "Cursor привязан к другому запросу"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "limit zero",
+      "path": "/api/boards/Chat/cards?limit=0",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "limit: допустимо 1..100"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "limit: допустимо 1..100"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "limit high",
+      "path": "/api/boards/Chat/cards?limit=101",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "limit: допустимо 1..100"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "limit: допустимо 1..100"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "bad status",
+      "path": "/api/boards/Chat/cards?status=bad",
+      "method": "GET",
+      "dotnet": {
+        "status": 400,
+        "body": {
+          "error": "Неподдерживаемый status"
+        }
+      },
+      "rust": {
+        "status": 400,
+        "body": {
+          "error": "Неподдерживаемый status"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "unknown card",
+      "path": "/api/boards/Chat/cards/missing",
+      "method": "GET",
+      "dotnet": {
+        "status": 404,
+        "body": {
+          "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5",
+          "title": "Not Found",
+          "status": 404
+        }
+      },
+      "rust": {
+        "status": 404,
+        "body": {
+          "status": 404,
+          "title": "Not Found",
+          "type": "https://tools.ietf.org/html/rfc9110#section-15.5.5"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "invalid jwt",
+      "path": "/api/boards/Chat/cards",
+      "method": "GET",
+      "dotnet": {
+        "status": 401,
+        "body": null
+      },
+      "rust": {
+        "status": 401,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "expired jwt",
+      "path": "/api/boards/Chat/cards",
+      "method": "GET",
+      "dotnet": {
+        "status": 401,
+        "body": null
+      },
+      "rust": {
+        "status": 401,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "no write route",
+      "path": "/api/boards/Chat/cards/BE-001/close",
+      "method": "POST",
+      "dotnet": {
+        "status": 404,
+        "body": null
+      },
+      "rust": {
+        "status": 404,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "no metrics route",
+      "path": "/metrics",
+      "method": "GET",
+      "dotnet": {
+        "status": 404,
+        "body": null
+      },
+      "rust": {
+        "status": 404,
+        "body": null
+      },
+      "match": true
+    },
+    {
+      "name": "old cursor generation conflict",
+      "path": "/api/boards/Chat/cards?cursor=eyJHZW5lcmF0aW9uIjoxLCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6IiIsIkNhcmRJZCI6IkJFLTAwMSJ9.A1j-_7lV-8uJ9_AsCb6RI6tXgPKG7oKhb4gQSBjxpfQ",
+      "method": "GET",
+      "dotnet": {
+        "status": 409,
+        "body": {
+          "error": "snapshot changed; reread list"
+        }
+      },
+      "rust": {
+        "status": 409,
+        "body": {
+          "error": "snapshot changed; reread list"
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "recovered second snapshot",
+      "path": "/api/boards/Chat/cards",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 2,
+            "commitSha": "5c621db8534be151df2849e71d9d0e6c6bcdd808",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Новая работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            },
+            {
+              "cardId": "BE-002",
+              "title": "Свободна",
+              "status": "ToDo",
+              "sourcePath": "cards/BE-002.md",
+              "nextAction": "Доступна к взятию",
+              "nextRole": null,
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": null
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 2,
+            "commitSha": "5c621db8534be151df2849e71d9d0e6c6bcdd808",
+            "rulesVersion": "0b6865991032895d2d103f88ff8bb2924040fbf5e9097e0418b44b6f61681123",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Новая работа",
+              "status": "В работе",
+              "sourcePath": "cards/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@BE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            },
+            {
+              "cardId": "BE-002",
+              "title": "Свободна",
+              "status": "ToDo",
+              "sourcePath": "cards/BE-002.md",
+              "nextAction": "Доступна к взятию",
+              "nextRole": null,
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 2,
+          "nextCursor": null
+        }
+      },
+      "match": true
+    },
+    {
+      "name": "diary second snapshot",
+      "path": "/api/boards/XDiary/my-actions",
+      "method": "GET",
+      "dotnet": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 2,
+            "commitSha": "5c621db8534be151df2849e71d9d0e6c6bcdd808",
+            "rulesVersion": "b90772abc19247248c1ec29f6849264902fd56b98b0f93ba09505bea505e898e",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Другой проект",
+              "status": "В работе",
+              "sourcePath": "diary/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@FE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "rust": {
+        "status": 200,
+        "body": {
+          "snapshot": {
+            "generation": 2,
+            "commitSha": "5c621db8534be151df2849e71d9d0e6c6bcdd808",
+            "rulesVersion": "b90772abc19247248c1ec29f6849264902fd56b98b0f93ba09505bea505e898e",
+            "freshness": "fresh"
+          },
+          "items": [
+            {
+              "cardId": "BE-001",
+              "title": "Другой проект",
+              "status": "В работе",
+              "sourcePath": "diary/BE-001.md",
+              "nextAction": "Исполнить",
+              "nextRole": "@FE",
+              "blockReason": null,
+              "unblockCondition": null,
+              "diagnostic": null
+            }
+          ],
+          "total": 1,
+          "nextCursor": null
+        }
+      },
+      "match": true
+    }
+  ]
+}

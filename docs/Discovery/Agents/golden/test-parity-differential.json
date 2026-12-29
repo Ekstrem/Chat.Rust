@@ -1,0 +1,320 @@
+{
+  "result": "pass",
+  "cases": [
+    {
+      "name": "hc",
+      "method": "GET",
+      "path": "/hc",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "anonymous-register",
+      "method": "POST",
+      "path": "/agents/register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "anonymous-register-retry",
+      "method": "POST",
+      "path": "/agents/register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "register-retry-durable-once",
+      "correlationToken": "5cd02507-47aa-4e04-ae2a-50f16b0f907d",
+      "dotnetCount": 1,
+      "rustCount": 1,
+      "expected": 1,
+      "match": true
+    },
+    {
+      "name": "current-after-register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "same-binding-no-op",
+      "method": "POST",
+      "path": "/agents/register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "same-binding-token-not-durable",
+      "correlationToken": "89bd8b24-ec4f-449b-b032-262750a58c64",
+      "dotnetCount": 0,
+      "rustCount": 0,
+      "expected": 0,
+      "match": true
+    },
+    {
+      "name": "reuse-no-op-token-for-rebind",
+      "method": "POST",
+      "path": "/agents/register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "reused-no-op-token-durable-once",
+      "correlationToken": "89bd8b24-ec4f-449b-b032-262750a58c64",
+      "dotnetCount": 1,
+      "rustCount": 1,
+      "expected": 1,
+      "match": true
+    },
+    {
+      "name": "current-after-rebind",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "resolve",
+      "method": "GET",
+      "path": "/agents/resolve?product=Chat&role=%40BE",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "list",
+      "method": "GET",
+      "path": "/agents?product=Chat",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "session-bindings",
+      "method": "GET",
+      "path": "/agents/session-bindings?product=Chat",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "agent-wrong-product-list-403",
+      "method": "GET",
+      "path": "/agents?product=XDiary",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "agent-resolve-403",
+      "method": "GET",
+      "path": "/agents/resolve?product=Chat&role=%40BE",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "agent-current-403",
+      "method": "GET",
+      "path": "/agents/current-session?product=Chat&role=%40BE",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "wrong-service-product-bindings-403",
+      "method": "GET",
+      "path": "/agents/session-bindings?product=Chat",
+      "dotnetStatus": 403,
+      "rustStatus": 403,
+      "match": true
+    },
+    {
+      "name": "anonymous-resolve-401",
+      "method": "GET",
+      "path": "/agents/resolve?product=Chat&role=%40BE",
+      "dotnetStatus": 401,
+      "rustStatus": 401,
+      "match": true
+    },
+    {
+      "name": "grpc-current-session-parity",
+      "dotnetCode": "OK",
+      "rustCode": "OK",
+      "restParity": true,
+      "match": true
+    },
+    {
+      "name": "grpc-cross-product-service",
+      "dotnetCode": "OK",
+      "rustCode": "OK",
+      "restParity": true,
+      "match": true
+    },
+    {
+      "name": "grpc-missing-not-found",
+      "dotnetCode": "NOT_FOUND",
+      "rustCode": "NOT_FOUND",
+      "match": true
+    },
+    {
+      "name": "grpc-no-token-unauthenticated",
+      "dotnetCode": "UNAUTHENTICATED",
+      "rustCode": "UNAUTHENTICATED",
+      "match": true
+    },
+    {
+      "name": "grpc-invalid-token-unauthenticated",
+      "dotnetCode": "UNAUTHENTICATED",
+      "rustCode": "UNAUTHENTICATED",
+      "match": true
+    },
+    {
+      "name": "grpc-agent-existing-permission-denied",
+      "dotnetCode": "PERMISSION_DENIED",
+      "rustCode": "PERMISSION_DENIED",
+      "match": true
+    },
+    {
+      "name": "grpc-agent-missing-permission-denied",
+      "dotnetCode": "PERMISSION_DENIED",
+      "rustCode": "PERMISSION_DENIED",
+      "match": true
+    },
+    {
+      "name": "anonymous-deregister",
+      "method": "POST",
+      "path": "/agents/deregister",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "current-after-deregister",
+      "dotnetStatus": 404,
+      "rustStatus": 404,
+      "match": true
+    },
+    {
+      "name": "existing-unbound-no-op",
+      "method": "POST",
+      "path": "/agents/deregister",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "existing-unbound-token-not-durable",
+      "correlationToken": "62c27bb5-83e1-4344-9607-f3bfa9bc2099",
+      "dotnetCount": 0,
+      "rustCount": 0,
+      "expected": 0,
+      "match": true
+    },
+    {
+      "name": "missing-deregister-400",
+      "method": "POST",
+      "path": "/agents/deregister",
+      "dotnetStatus": 400,
+      "rustStatus": 400,
+      "match": true
+    },
+    {
+      "name": "registry-events-before-replay",
+      "dotnetCount": 3,
+      "rustCount": 3,
+      "match": true
+    },
+    {
+      "name": "sse-replay-from-second-event",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "live-register",
+      "method": "POST",
+      "path": "/agents/register",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "sse-live-no-cursor",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "concurrent-race-dotnet",
+      "statuses": [
+        200,
+        400
+      ],
+      "winner": "@C2",
+      "match": true
+    },
+    {
+      "name": "concurrent-race-rust",
+      "statuses": [
+        200,
+        400
+      ],
+      "winner": "@C1",
+      "match": true
+    },
+    {
+      "name": "owner-remove",
+      "method": "POST",
+      "path": "/agents/remove",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "current-after-remove",
+      "dotnetStatus": 404,
+      "rustStatus": 404,
+      "match": true
+    },
+    {
+      "name": "resolve-after-remove-404",
+      "method": "GET",
+      "path": "/agents/resolve?product=Chat&role=%40BE",
+      "dotnetStatus": 404,
+      "rustStatus": 404,
+      "match": true
+    },
+    {
+      "name": "rust-health",
+      "rustStatus": 200,
+      "match": true
+    },
+    {
+      "name": "metrics-chat-agents-label",
+      "dotnetStatus": 200,
+      "rustStatus": 200,
+      "dotnetLabels": {
+        "service": "chat-agents"
+      },
+      "rustLabels": {
+        "service": "chat-agents"
+      },
+      "match": true
+    },
+    {
+      "name": "database-counts",
+      "dotnet": "6|3|2|5",
+      "rust": "6|3|2|5",
+      "match": true
+    }
+  ],
+  "databaseCounts": {
+    "dotnet": "6|3|2|5",
+    "rust": "6|3|2|5"
+  }
+}

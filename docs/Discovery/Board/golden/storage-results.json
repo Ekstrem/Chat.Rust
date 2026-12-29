@@ -1,0 +1,27 @@
+{
+  "sourceBase": "ce55cd066e5c51ff5014582665602a57b90278dd",
+  "cursorGolden": {
+    "status": "pass",
+    "case": "dotnet_cursor_is_byte_compatible_and_tampering_is_rejected"
+  },
+  "postgres": {
+    "passed": 3,
+    "failed": 0,
+    "cases": [
+      "atomic_publication_unbuilt_empty_unchanged_and_keyset_reads",
+      "failure_is_stale_and_rules_epoch_fences_preserve_active_generation",
+      "superseded_worker_cannot_overwrite_or_mark_new_snapshot_stale"
+    ]
+  },
+  "verified": [
+    "exact board_sync board_generation board_card schema",
+    "full generation and ActiveGeneration pointer commit atomically",
+    "unbuilt differs from successful empty",
+    "unchanged input does not add generation",
+    "stale failure and epoch/rules fences preserve active data",
+    "superseded worker cannot overwrite or mark current snapshot stale",
+    "Repeatable Read list/detail and keyset pages with total before cursor",
+    "cross-product and cross-subject cursor rejection"
+  ],
+  "scope": "local isolated PostgreSQL storage; no Git poller or HTTP API yet"
+}

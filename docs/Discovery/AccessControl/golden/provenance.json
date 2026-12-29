@@ -1,0 +1,23 @@
+{
+  "source": "Chat AccessControl .NET",
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "serializer": "AccessControl.Storage.AccessValueObjectSerializer",
+  "deterministicAgentAccessId": "d3c05832-0970-3880-9bee-56f47c30c77c",
+  "voRoundTripKeys": [
+    "Delegations",
+    "Managers",
+    "ReadAccess",
+    "Root",
+    "WriteAccess"
+  ],
+  "domainCommandNames": [
+    "GrantWriteAccess",
+    "DelegateTopic",
+    "GrantReadAccess"
+  ],
+  "domainReplayVerified": true,
+  "notes": [
+    "TopicKind.Card is numeric 1",
+    "Nullable RevokedAt is present in the VO envelope; null Throttle/EscalationRole are omitted from public DTOs"
+  ]
+}

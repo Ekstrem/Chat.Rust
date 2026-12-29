@@ -1,0 +1,11 @@
+[package]
+name = "access-control-domain"
+description = "AccessControl bounded context domain model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dtf-seedworks.workspace = true

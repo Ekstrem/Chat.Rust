@@ -1,0 +1,65 @@
+{
+  "sourceBase": "9cfe96847867b6f41703e63ed9332ff3e1e0e008",
+  "postgres": {
+    "http": 7,
+    "grpc": 1,
+    "storage": 5,
+    "legacyAuthorization": 6,
+    "resilience": 3,
+    "sessionUniquenessMigration": 1,
+    "totalPassed": 23,
+    "failed": 0
+  },
+  "differential": {
+    "receipt": "test-parity-differential.json",
+    "casesPassed": 42,
+    "failed": 0,
+    "databaseCounts": "6|3|2|5"
+  },
+  "dotnetCases": {
+    "domain": 21,
+    "integration": 12,
+    "total": 33,
+    "mapped": 32,
+    "approvedExclusions": 1,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0
+  },
+  "exclusions": [
+    {
+      "source": "Agents.IntegrationTests.MetricsTests.Metrics_When_Scraped_Should_ExposeServiceLabelAndHttpRuntimeMetrics",
+      "assertion": "process_runtime_dotnet_gc",
+      "reason": "CLR/.NET GC runtime series has no truthful Rust equivalent; emitting it would be fictitious",
+      "approvedBy": "owner direct answer in this session: Разрешить exclusion",
+      "scope": "only the process_runtime_dotnet_gc assertion",
+      "portedAssertions": [
+        "chat_service_info and service=chat-agents",
+        "process_cpu_time_seconds_total from real OS process CPU time",
+        "process_memory_usage_bytes from real OS working set",
+        "http_server_request_duration"
+      ]
+    }
+  ],
+  "cargoGates": {
+    "agents": "fmt clippy-D-warnings build test PASS",
+    "accessControlRegression": "PASS",
+    "messagesRegression": "PASS"
+  },
+  "legacyDomain": {
+    "receipt": "legacy-test-parity-results.json",
+    "cases": 21,
+    "mapped": 19,
+    "approvedExclusions": 2,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0
+  },
+  "allWorkspacesPostgres": {
+    "commonPassed": 104,
+    "replicaPassed": 1,
+    "totalPassed": 105,
+    "failed": 0
+  },
+  "scope": "complete standalone and legacy Agents .NET test-case mapping and actual local fixtures; external cutover remains separate"
+}

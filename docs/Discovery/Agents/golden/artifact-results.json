@@ -1,0 +1,15 @@
+{
+  "ciRun": "52105571965",
+  "sourceSha": "c088e1d998784f07cf58d376b36025d34010b1a7",
+  "verify": "pass",
+  "differential": "pass",
+  "image": "pass",
+  "platform": "linux/amd64",
+  "manifestDigest": "sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673",
+  "configDigest": "sha256:14a6334bf60de50fc8830d164eab61536af4c48ed9263aa530290e0129da0756",
+  "layoutIndexDigest": "sha256:0ac027ab419a99c3d378bbe4fdd8bf354f9a907a8af9766b47efaadf73a9f14d",
+  "dtfRevision": "53c806b236cda8874f72b644e75410f6c986dc13",
+  "layersVerified": 20,
+  "independentVerification": "pass",
+  "scope": "CI OCI archive and local digest verification; not registry or dev/prod deployment"
+}

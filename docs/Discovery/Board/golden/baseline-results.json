@@ -1,0 +1,25 @@
+{
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "integration": {
+    "methods": 12,
+    "cases": 15,
+    "directRunner": {
+      "status": "pass",
+      "passed": 15,
+      "failed": 0,
+      "postgres": "isolated per-test databases on loopback PostgreSQL 17",
+      "liveSmoke": "isolated Git fixture plus real Kestrel Board.Api process; no external dev/prod"
+    },
+    "vstest": {
+      "status": "infrastructure_error_before_test_execution",
+      "error": "Win32Exception(5) in DefaultEngineInvoker.SetParentProcessExitCallback",
+      "note": "not a Board assertion failure and separate from direct 15/15 PASS"
+    }
+  },
+  "golden": {
+    "parserCases": 6,
+    "invalidParserCases": 4,
+    "cursorRoundTrip": "pass",
+    "cursorTamperRejection": "pass"
+  }
+}

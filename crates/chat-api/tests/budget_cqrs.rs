@@ -17,6 +17,26 @@ use tokio::{
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[derive(Clone, Default)]
+struct LogBuffer {
+    bytes: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+impl std::io::Write for LogBuffer {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.bytes.lock().unwrap().extend_from_slice(buffer);
+        Ok(buffer.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+    type Writer = LogBuffer;
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
 const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 const EVENT_TYPE: &str = "chat.message-addressed.v1";
 
@@ -186,6 +206,13 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     // Reproduce a crash between domain commit and journal commit and repair it
     // from the existing Event Store. Repeating repair must not duplicate it.
     let missing_id = Uuid::parse_str(second["eventId"].as_str().unwrap()).unwrap();
+    let expected_payload: String = sqlx::query_scalar(
+        r#"SELECT "Payload"::text FROM "ReadModel"."integration_events" WHERE "Id" = $1"#,
+    )
+    .bind(missing_id)
+    .fetch_one(&read)
+    .await
+    .unwrap();
     let deleted = sqlx::query(r#"DELETE FROM "ReadModel"."integration_events" WHERE "Id" = $1"#)
         .bind(missing_id)
         .execute(&read)
@@ -196,6 +223,14 @@ async fn budget_cqrs_acknowledges_after_journal_before_projection_and_replays() 
     host.repair_notification_log().await.unwrap();
     host.repair_notification_log().await.unwrap();
     assert_eq!(journal_count(&read, &product).await, 2);
+    let restored_payload: String = sqlx::query_scalar(
+        r#"SELECT "Payload"::text FROM "ReadModel"."integration_events" WHERE "Id" = $1"#,
+    )
+    .bind(missing_id)
+    .fetch_one(&read)
+    .await
+    .unwrap();
+    assert_eq!(restored_payload, expected_payload);
     let mut recovered = subscribe(&app, &product, Some(first_cursor)).await;
     assert_eq!(frame(recovered.body_mut()).await, second);
 }
@@ -357,6 +392,11 @@ async fn budget_cqrs_event_store_failure_preserves_correlation_without_acknowled
 
     sqlx::query(r#"ALTER TABLE "Commands"."DomainEvents" ADD CONSTRAINT "mrd_fixture_reject_append" CHECK (false) NOT VALID"#)
         .execute(&command).await.unwrap();
+    let log_buffer = LogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log_buffer.clone())
+        .finish();
+    let _log_guard = tracing::subscriber::set_default(subscriber);
     let response = timeout(SEND_TIMEOUT, app.clone().oneshot(write()))
         .await
         .unwrap()
@@ -379,6 +419,9 @@ async fn budget_cqrs_event_store_failure_preserves_correlation_without_acknowled
     );
     assert!(before_domain.is_empty());
     assert_eq!(before_journal, 0);
+    let log = String::from_utf8(log_buffer.bytes.lock().unwrap().clone()).unwrap();
+    assert!(log.contains(&token.to_string()));
+    assert!(log.contains("Messages command failed"));
 
     let (status, retry) = call(&app, write()).await;
     assert_eq!(status, StatusCode::OK);

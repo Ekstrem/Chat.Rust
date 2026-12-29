@@ -1,0 +1,21 @@
+{
+  "sourceBase": "f1346fdd5fbcf064d1cb9cf75c4e8e646b66cba3",
+  "postgres": {
+    "suite": "cargo test -p agents-tests --test postgres_persistence --locked --offline -- --ignored --test-threads=1",
+    "passed": 4,
+    "failed": 0,
+    "cases": [
+      "dotnet_rows_rehydrate_project_rebuild_and_ignore_stale_versions",
+      "reservation_race_rollback_and_release_follow_dotnet_semantics",
+      "registry_is_idempotent_and_rebuild_preserves_crash_gap_and_reservations",
+      "rust_writes_use_dotnet_context_and_reject_stale_versions"
+    ]
+  },
+  "dotnetReplayOfRust": {
+    "status": "pass",
+    "runner": "Agents.Storage.AgentEventSerializer.Rehydrate",
+    "event": "rust-event.json",
+    "result": "IAgents Bound session-a version=1000"
+  },
+  "scope": "isolated loopback PostgreSQL and local .NET replay; not dev/prod acceptance"
+}

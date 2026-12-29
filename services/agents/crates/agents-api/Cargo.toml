@@ -1,0 +1,43 @@
+[package]
+name = "agents-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agents-application = { path = "../agents-application" }
+agents-domain = { path = "../agents-domain" }
+agents-domain-services = { path = "../agents-domain-services" }
+agents-internal-contracts = { path = "../agents-internal-contracts" }
+agents-storage = { path = "../agents-storage" }
+async-stream = "0.3"
+axum = "0.8"
+dtf-seedworks.workspace = true
+jsonwebtoken = { version = "9.3", default-features = false }
+prometheus = { version = "0.14", default-features = false }
+prost = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.13.1", default-features = false, features = ["router", "transport", "codegen", "prost", "tls-native-roots", "tls-ring"] }
+tracing = "0.1"
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+tonic-build = "0.13.1"

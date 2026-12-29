@@ -1,0 +1,1 @@
+[{"key":"Root","type":"AgentRoot","payload":{"product":"Chat","role":"@BE"}},{"key":"SessionBinding","type":"SessionBinding","payload":{"sessionId":"session-a","registeredAt":1000}},{"key":"State","type":"AgentState","payload":{"value":"Bound"}}]

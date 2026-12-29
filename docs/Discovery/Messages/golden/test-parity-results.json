@@ -1,0 +1,47 @@
+{
+  "sourceBase": "a7ab61688ee785a18fdf5e81e0552f082d9069ef",
+  "dotnetBaseline": {
+    "passed": 289,
+    "failed": 0,
+    "receipt": "baseline-results.json"
+  },
+  "mapping": {
+    "domainMethods": 95,
+    "domainCases": 141,
+    "legacyMethods": 142,
+    "legacyCases": 148,
+    "combinedCases": 289,
+    "coveredCases": 289,
+    "missing": 0,
+    "unreviewed": 0,
+    "unexecuted": 0,
+    "approvedExclusions": 1
+  },
+  "exclusions": [
+    {
+      "case": "Chat.ApiTests.MetricsEndpointTests.Metrics_When_Scraped_Should_ExposeHttpRuntimeKestrelNpgsqlAndProcessMetrics",
+      "families": ["process_runtime_dotnet_", "kestrel_"],
+      "approvedBy": "owner direct answer: Разрешить exclusion",
+      "scope": "only CLR/.NET runtime and Kestrel-specific series; all portable process/db/EventBus/HTTP/outbound metrics executed"
+    }
+  ],
+  "contractDecision": {
+    "mode": "Split default + Legacy opt-in via CHAT_CONTRACT_MODE",
+    "approvedBy": "owner direct answer: Split default + legacy mode",
+    "splitAndLegacyExecuted": true
+  },
+  "rustExecution": {
+    "fullMessagesGates": "PASS",
+    "fullAccessControlAgentsBoardGates": "PASS",
+    "messagesPostgresPassed": 56,
+    "messagesIncludingReplicaPassed": 57,
+    "accessControlPostgresPassed": 12,
+    "agentsPostgresPassed": 23,
+    "boardPostgresPassed": 13,
+    "allWorkspacesPostgresPassed": 104,
+    "replicaPassed": 1,
+    "totalPostgresPassed": 105,
+    "totalFailed": 0
+  },
+  "scope": "complete Messages current and legacy source test-case coverage with actual local/PostgreSQL evidence; global legacy consumer inventory and final external pipeline remain separate"
+}

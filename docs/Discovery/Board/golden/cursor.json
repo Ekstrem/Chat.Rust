@@ -1,0 +1,12 @@
+{
+  "cursor": "eyJHZW5lcmF0aW9uIjo3LCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6InN0YXR1cz1cdTA0MTIgXHUwNDQwXHUwNDMwXHUwNDMxXHUwNDNFXHUwNDQyXHUwNDM1IiwiQ2FyZElkIjoiQkUtMDAxIn0.uT0Om3N-CwO8VucOTIKGW1nc1EhtMr0DchDke7U7c2o",
+  "decoded": {
+    "generation": 7,
+    "product": "Chat",
+    "subject": "Chat|@BE|agent",
+    "filter": "status=\u0412 \u0440\u0430\u0431\u043E\u0442\u0435",
+    "cardId": "BE-001"
+  },
+  "tampered": "eyJHZW5lcmF0aW9uIjo3LCJQcm9kdWN0IjoiQ2hhdCIsIlN1YmplY3QiOiJDaGF0fEBCRXxhZ2VudCIsIkZpbHRlciI6InN0YXR1cz1cdTA0MTIgXHUwNDQwXHUwNDMwXHUwNDMxXHUwNDNFXHUwNDQyXHUwNDM1IiwiQ2FyZElkIjoiQkUtMDAxIn0.uT0Om3N-CwO8VucOTIKGW1nc1EhtMr0DchDke7U7c2A",
+  "tamperError": "\u041D\u0435\u043A\u043E\u0440\u0440\u0435\u043A\u0442\u043D\u044B\u0439 cursor (Parameter \u0027cursor\u0027)"
+}

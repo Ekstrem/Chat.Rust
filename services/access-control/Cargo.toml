@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/access-control-domain",
+    "crates/access-control-domain-services",
+    "crates/access-control-internal-contracts",
+    "crates/access-control-application",
+    "crates/access-control-storage",
+    "crates/access-control-api",
+    "crates/access-control-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Ekstrem/Chat.Rust"
+
+[workspace.dependencies]
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+dtf-seedworks = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-seedworks" }
+dtf-commandrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-commandrepo-postgres" }
+dtf-readrepo-postgres = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-readrepo-postgres" }
+dtf-eventbus-inmemory = { path = "../../../DigiTFactory.Rust.Libraries/crates/dtf-eventbus-inmemory" }
+
+[profile.release]
+lto = "thin"
+strip = true

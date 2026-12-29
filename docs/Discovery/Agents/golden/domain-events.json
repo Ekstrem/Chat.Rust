@@ -1,0 +1,35 @@
+[
+  {
+    "id": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+    "version": 1000,
+    "correlationToken": "11111111-1111-1111-1111-111111111111",
+    "boundedContext": "IAgents",
+    "commandName": "RegisterSession",
+    "subjectName": "@BE@Chat",
+    "changedValueObjectsJson": "[{\u0022key\u0022:\u0022Root\u0022,\u0022type\u0022:\u0022AgentRoot\u0022,\u0022payload\u0022:{\u0022product\u0022:\u0022Chat\u0022,\u0022role\u0022:\u0022@BE\u0022}},{\u0022key\u0022:\u0022SessionBinding\u0022,\u0022type\u0022:\u0022SessionBinding\u0022,\u0022payload\u0022:{\u0022sessionId\u0022:\u0022session-a\u0022,\u0022registeredAt\u0022:1000}},{\u0022key\u0022:\u0022State\u0022,\u0022type\u0022:\u0022AgentState\u0022,\u0022payload\u0022:{\u0022value\u0022:\u0022Bound\u0022}}]",
+    "result": "Success",
+    "createdAt": "2026-12-08T00:00:00Z"
+  },
+  {
+    "id": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+    "version": 2000,
+    "correlationToken": "22222222-2222-2222-2222-222222222222",
+    "boundedContext": "IAgents",
+    "commandName": "DeregisterSession",
+    "subjectName": "@BE@Chat",
+    "changedValueObjectsJson": "[{\u0022key\u0022:\u0022SessionBinding\u0022,\u0022type\u0022:\u0022SessionBinding\u0022,\u0022payload\u0022:{\u0022sessionId\u0022:\u0022\u0022,\u0022registeredAt\u0022:0}},{\u0022key\u0022:\u0022State\u0022,\u0022type\u0022:\u0022AgentState\u0022,\u0022payload\u0022:{\u0022value\u0022:\u0022Unbound\u0022}}]",
+    "result": "Success",
+    "createdAt": "2026-12-08T00:00:01Z"
+  },
+  {
+    "id": "76d34eb4-1cff-966e-26d1-01791c1a5258",
+    "version": 3000,
+    "correlationToken": "33333333-3333-3333-3333-333333333333",
+    "boundedContext": "IAgents",
+    "commandName": "RemoveAgent",
+    "subjectName": "@EX@Chat",
+    "changedValueObjectsJson": "[{\u0022key\u0022:\u0022State\u0022,\u0022type\u0022:\u0022AgentState\u0022,\u0022payload\u0022:{\u0022value\u0022:\u0022Removed\u0022}}]",
+    "result": "Success",
+    "createdAt": "2026-12-08T00:00:02Z"
+  }
+]

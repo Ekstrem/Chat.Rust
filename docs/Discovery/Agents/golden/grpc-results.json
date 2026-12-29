@@ -1,0 +1,29 @@
+{
+  "sourceBase": "08e1b1d86fa6993fff8a5e2843dd7797294b5436",
+  "proto": {
+    "path": "agents_query_v1.proto",
+    "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+    "sha256": "d88e6990cbbba1f7e0010b8dd3eb7a61832fd7c29ac7a9bf832fda2988a31434",
+    "exactCopy": true
+  },
+  "grpc": {
+    "passed": 1,
+    "failed": 0,
+    "case": "grpc_http_parity_statuses_and_disabled_endpoint_use_real_tonic_transport"
+  },
+  "regression": {
+    "httpPassed": 3,
+    "storagePassed": 5
+  },
+  "verified": [
+    "real Tonic loopback HTTP and gRPC return identical SessionView and int64 registeredAt",
+    "service product claim is not compared with target product",
+    "missing session gives NotFound code 5",
+    "missing or invalid bearer gives Unauthenticated code 16",
+    "agent bearer gives PermissionDenied code 7 before lookup",
+    "disabled HTTP path gives 404 without grpc-status",
+    "Development pilot requires AuthMode=required and signing key",
+    "Production or disabled flag does not open a listener"
+  ],
+  "scope": "local real Tonic transport and isolated PostgreSQL; dev-only pilot, not dev/prod deployment"
+}

@@ -1,0 +1,16 @@
+[package]
+name = "agents-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+agents-domain = { path = "../agents-domain" }
+agents-domain-services = { path = "../agents-domain-services" }
+agents-internal-contracts = { path = "../agents-internal-contracts" }
+agents-storage = { path = "../agents-storage" }
+dtf-eventbus-inmemory.workspace = true
+dtf-seedworks.workspace = true
+uuid.workspace = true

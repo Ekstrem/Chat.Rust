@@ -83,3 +83,78 @@ impl AggregateObserver<Chat, ChatAnemicModel> for BusAdapter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use chat_domain::{Aggregate, ChatAggregate};
+    use dtf_eventbus_inmemory::InMemoryEventBus;
+    use dtf_seedworks::{
+        AsyncDomainEventHandler, EventBusConsumer, EventHandlerError, EventHandlerRole,
+    };
+    use uuid::Uuid;
+
+    #[derive(Default)]
+    struct Capture {
+        events: Mutex<Vec<(Uuid, i64, Uuid)>>,
+    }
+
+    #[async_trait]
+    impl AsyncDomainEventHandler<Chat> for Capture {
+        fn role(&self) -> EventHandlerRole {
+            EventHandlerRole::Durable
+        }
+
+        async fn handle(
+            &self,
+            event: std::sync::Arc<DomainEventData<Chat>>,
+        ) -> Result<(), EventHandlerError> {
+            self.events.lock().expect("capture lock").push((
+                event.id,
+                event.version,
+                event.command.correlation_token,
+            ));
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn warning_result_publishes_event_and_completion() {
+        let bus = std::sync::Arc::new(InMemoryEventBus::<Chat>::new());
+        let capture = std::sync::Arc::new(Capture::default());
+        bus.subscribe(capture.clone()).await.unwrap();
+        let (sender, receiver) = oneshot::channel();
+        let adapter = BusAdapter::new(bus, sender);
+        let token = Uuid::new_v4();
+        let result =
+            Aggregate::create_legacy_instance(ChatAnemicModel::default_empty(Uuid::new_v4()))
+                .send_message(
+                    &dtf_seedworks::CommandToAggregate::commit(token, "SendMessage", "@BE", 100),
+                    "Chat",
+                    "@BE",
+                    "@DO",
+                    "hello",
+                    None,
+                    None,
+                    None,
+                );
+        let first = result.business_operation_data().model().clone();
+        let result = Aggregate::create_legacy_instance(first).add_attachment(
+            &dtf_seedworks::CommandToAggregate::commit(token, "AddAttachment", "@BE", 100),
+            Uuid::new_v4(),
+        );
+        assert_eq!(
+            result.result(),
+            chat_domain::DomainOperationResult::WithWarnings
+        );
+        let expected = result.try_event().unwrap();
+        adapter.on_next(&result);
+        receiver.await.unwrap().unwrap();
+        let events = capture.events.lock().expect("capture lock");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, expected.id);
+        assert_eq!(events[0].1, expected.version);
+        assert_eq!(events[0].2, token);
+    }
+}

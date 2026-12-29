@@ -1,0 +1,39 @@
+syntax = "proto3";
+package chat.access.v1;
+
+// Draft wire contract for the development rollout, not a deployed endpoint.
+// Machine identity is carried in authorization metadata, not request fields.
+service AccessVerdicts {
+  rpc CanRead(VerdictRequest) returns (VerdictReply);
+  rpc CanWrite(VerdictRequest) returns (VerdictReply);
+}
+message VerdictRequest {
+  string product = 1;
+  string role = 2;
+  string target = 3;
+  // Map by name; .NET Question is zero, unlike the wire sentinel.
+  optional TopicKind topic_kind = 4;
+  optional string topic_id = 5;
+  optional string topic_product = 6;
+  // Trusted service inputs only. Match existing server policy and defaults;
+  // never forward arbitrary end-user counters as authoritative.
+  int32 current_hour_count = 7;
+  int32 current_window_count = 8;
+  int64 now = 9;
+}
+enum TopicKind {
+  TOPIC_KIND_UNSPECIFIED = 0;
+  TOPIC_KIND_QUESTION = 1;
+  TOPIC_KIND_CARD = 2;
+  TOPIC_KIND_THREAD = 3;
+}
+// Absence maps to null; reject explicit UNSPECIFIED/unknown values rather
+// than treating them as Question or silently dropping delegation context.
+message VerdictReply {
+  // Missing is an invalid response. A policy denial is OK + allowed=false.
+  optional bool allowed = 1;
+  optional string reason = 2;
+  optional string escalation_role = 3;
+}
+// Messages must fail closed on invalid responses, timeout or any non-OK
+// status. No HTTP fallback on a per-request error and no write on failure.

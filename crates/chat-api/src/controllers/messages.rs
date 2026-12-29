@@ -100,8 +100,9 @@ pub(super) async fn send(
     }
     identity.require_self(&request.product, &request.role)?;
     if budget {
-        let recipients = prepare_recipients(&request.to, &request.product)
-            .map_err(|error| ApiError::bad_request(error.to_string()))?;
+        let recipients = prepare_recipients(&request.to, &request.product).map_err(|error| {
+            ApiError::bad_request(format!("to: неверный формат адресата: {error}"))
+        })?;
         if let Some(access) = &state.access_verdict {
             require_write_verdicts(
                 access.as_ref(),
@@ -320,6 +321,36 @@ pub(super) async fn last_timestamp(
     Ok((StatusCode::OK, Json(timestamp)).into_response())
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ScanSecretsParams {
+    product: Option<String>,
+    since: Option<i64>,
+    role: Option<String>,
+    limit: Option<i32>,
+}
+
+pub(super) async fn scan_secrets(
+    State(state): State<QueryState>,
+    headers: HeaderMap,
+    params: Result<Query<ScanSecretsParams>, QueryRejection>,
+) -> Result<Response, ApiError> {
+    let identity = identity(&state.auth, &headers)?;
+    let Query(params) = params.map_err(query_error)?;
+    require_product(&state, &identity, params.product.as_deref()).await?;
+    let report = state
+        .queries
+        .scan_secrets(
+            identity.effective_product(params.product),
+            params.since,
+            params.role,
+            params.limit.unwrap_or(1000),
+        )
+        .await
+        .map_err(ApiError::internal)?;
+    Ok((StatusCode::OK, Json(report)).into_response())
+}
+
 fn invalid_message_path(
     state: &AppState,
     headers: &HeaderMap,
@@ -385,7 +416,17 @@ async fn finish_command(
         );
     }
     result
-        .map(command_response)
+        .map(|result| {
+            let mut response = command_response(result);
+            response.headers_mut().insert(
+                "x-correlation-id",
+                correlation_id
+                    .to_string()
+                    .parse()
+                    .expect("UUID is a valid header value"),
+            );
+            response
+        })
         .map_err(|error| ApiError::command_internal(error, correlation_id))
 }
 

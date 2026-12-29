@@ -1,0 +1,15 @@
+{
+  "source": "Chat Board.Api .NET",
+  "sourceCommit": "af970aeb3aaa2ea550213a4a21487460711341fb",
+  "parser": "Board.Api.Indexing.BoardCardParser",
+  "cursorCodec": "Board.Api.Queries.BoardCursorCodec",
+  "exactCursorPayload": {
+    "generation": 7,
+    "product": "Chat",
+    "subject": "Chat|@BE|agent",
+    "filter": "status=\u0412 \u0440\u0430\u0431\u043E\u0442\u0435",
+    "cardId": "BE-001"
+  },
+  "parserCases": 6,
+  "invalidCases": 4
+}
