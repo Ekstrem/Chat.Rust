@@ -1,6 +1,6 @@
-# Chat Board (Rust) РІР‚вЂќ Р С”Р В°РЎР‚РЎвЂљР С•РЎвЂЎР С”Р В° Р С”Р С•Р Р…Р Р†Р ВµР в„–Р ВµРЎР‚Р В° ExInfra (ADR-0009). Р С™Р В°РЎвЂљР В°Р В»Р С•Р С– services/board/.
-# Р СњР В° prod Р С—РЎР‚Р ВµР Т‘РЎв‚¬Р ВµРЎРѓРЎвЂљР Р†Р ВµР Р…Р Р…Р С‘Р С”Р В° Р Р…Р ВµРЎвЂљ (Р С—Р С‘Р В»Р С•РЎвЂљ chat-board-pilot Р Р† Р Т‘Р С•Р СР В°РЎв‚¬Р Р…Р ВµР С k3s). Р вЂќР В°Р Р…Р Р…РЎвЂ№Р Вµ РІР‚вЂќ Р С‘Р Р…Р Т‘Р ВµР С”РЎРѓ Git-Р С”Р В°РЎР‚РЎвЂљР С•РЎвЂЎР ВµР С” Р Р† PG (board.*),
-# Р С‘РЎРѓРЎвЂ¦Р С•Р Т‘Р Р…Р С‘Р С” РІР‚вЂќ РЎР‚Р ВµР С—Р С•Р В·Р С‘РЎвЂљР С•РЎР‚Р С‘Р в„– Р С—РЎР‚Р С•Р Т‘РЎС“Р С”РЎвЂљР В°: Board__Projects__<Product>__RepositoryPath + Р С”Р В°РЎР‚РЎвЂљР С•РЎвЂЎР С”Р С‘ Р Р† Git; Board__EnablePoller.
+# Chat Board (Rust) — карточка конвейера ExInfra (ADR-0009): services/board/exinfra.yaml.
+# Board — read-only проекция Git-карточек. Нужен trusted mount репозитория и Board__Projects__<Product>__*,
+# это задаёт платформа в overlay (см. docs/Discovery/Board/DEPLOYMENT.md).
 name: chat-board
 kind: http
 display: Chat Board (Rust)
@@ -15,7 +15,7 @@ db:
   template: budgetcqrs
   connections:
     - { env: CHAT_BOARD_POSTGRES_URL, role: chat-board,      key: url }
-    - { env: CHAT_JWT_SIGNING_KEY,    secret: chat-{env},    key: JWT_SIGNING_KEY }
+    - { env: CHAT_JWT_SIGNING_KEY,    secret: chat-connections, key: JWT_SIGNING_KEY }
 env:
   CHAT_BIND_ADDR: 0.0.0.0:8080
   Board__EnablePoller: "true"
