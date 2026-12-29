@@ -1,5 +1,5 @@
-# Chat Agents (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅС‚РµР№РЅРµСЂР° ExInfra (ADR-0009). РљР°С‚Р°Р»РѕРі services/agents/.
-# HTTP-РєРѕРЅС‚СЂР°РєС‚ РїР°СЂРёС‚РµС‚РµРЅ .NET (routes /agents/*, /notifications/stream SSE, С‚РѕС‚ Р¶Рµ JWT). РџРѕСЂС‚ 8091 вЂ” РїСЂРµР¶РЅРёР№ edge-РїРѕСЂС‚.
+# Chat Agents (Rust) — карточка конвейера ExInfra (ADR-0009): services/agents/exinfra.yaml.
+# HTTP-паритет .NET (routes /agents/*, /notifications/stream SSE), JWT. Порт 8091 (PORT) — прежний edge-порт.
 name: chat-agents
 kind: http
 display: Chat Agents (Rust)
@@ -15,7 +15,7 @@ db:
   connections:
     - { env: CHAT_POSTGRES_URL,      role: chat-agents,      key: url }
     - { env: CHAT_READ_POSTGRES_URL, role: chat-agents-read, key: url }
-    - { env: CHAT_JWT_SIGNING_KEY,   secret: chat-{env},     key: JWT_SIGNING_KEY }
+    - { env: CHAT_JWT_SIGNING_KEY,   secret: chat-connections, key: JWT_SIGNING_KEY }
 env:
   PORT: "8091"
   AuthMode: required
