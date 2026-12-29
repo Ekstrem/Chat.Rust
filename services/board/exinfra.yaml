@@ -19,6 +19,6 @@ db:
 env:
   CHAT_BIND_ADDR: 0.0.0.0:8080
   Board__EnablePoller: "true"
-metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
+metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
 labels: { service: chat-board, job: chat }
 links: { repo: Ekstrem/Chat.Rust }
