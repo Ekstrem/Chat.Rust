@@ -1,0 +1,70 @@
+# Chat Messages (Rust) — карточка конвейера ExInfra (ADR-0009): services/messages/exinfra.yaml.
+# {env}-плейсхолдеры НЕ поддерживаются render-apps: только literal-имена и короткий DNS (same namespace).
+# Специфика (ADR-0007 §3.1 «дырки», passthrough включён в conveyor 28.12): Recreate + длинный startupProbe
+# (replay DTF), 4 подключения (2 БД, JWT, сервисный токен AccessControl), prod external IP/port.
+name: chat-messages
+kind: http
+display: Chat Messages (Rust)
+build: { dockerfile: Dockerfile, context: "../.." }
+health: { shallow: /hc, deep: /health/deep }
+port: 8080
+service_port: 8080
+replicas: { test: 1, stage: 1, prod: 1 }
+security: edge
+api: { gravitee: "", direct: true }
+external_ips: [100.88.114.23]
+external_port: 8095
+db:
+  template: budgetcqrs
+  connections:
+    - { env: CHAT_POSTGRES_URL,         role: chat-messages,      key: url }
+    - { env: CHAT_READ_POSTGRES_URL,    role: chat-messages-read, key: url }
+    - { env: CHAT_JWT_SIGNING_KEY,      secret: chat-connections, key: JWT_SIGNING_KEY }
+    - { env: CHAT_ACCESS_CONTROL_TOKEN, secret: chat-connections, key: SERVICES_ACCESSCONTROL_TOKEN }
+env:
+  DEPLOYMENT_PROFILE: BudgetCqrs
+  AuthMode: required
+  CHAT_LISTEN_ADDR: 0.0.0.0:8080
+  CHAT_ACCESS_CONTROL_TRANSPORT: http
+  CHAT_SSE_HEARTBEAT_MS: "15000"
+  Services__AccessControl: http://chat-accesscontrol:8092/
+metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
+labels: { service: chat-messages, job: chat }
+links: { repo: Ekstrem/Chat.Rust }
+raw:
+  - |
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: {{ svc }}
+      namespace: {{ ns }}
+      labels: { app: {{ svc }}, product: {{ product }}, service: {{ svc }}, env: {{ env }}, exinfra.io/managed: "true" }
+    spec:
+      replicas: {{ replicas }}
+      strategy: { type: Recreate }
+      selector:
+        matchLabels: { app: {{ svc }} }
+      template:
+        metadata:
+          labels: { app: {{ svc }}, product: {{ product }}, service: {{ svc }}, env: {{ env }} }
+          annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8080" }
+        spec:
+          terminationGracePeriodSeconds: 30
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: {{ svc }}
+              image: {{ image }}
+              imagePullPolicy: IfNotPresent
+              ports: [ { containerPort: 8080, name: http } ]
+              env:
+                {% for k, v in envs.items() %}- { name: {{ k }}, value: {{ v | tojson }} }
+                {% endfor %}{% for c in db.connections %}- { name: {{ c.env }}, valueFrom: { secretKeyRef: { name: {{ c.get('secret') or db_secret.name }}, key: {{ c.key }} } } }
+                {% endfor %}
+              startupProbe: { httpGet: { path: /hc, port: http }, periodSeconds: 5, failureThreshold: 120 }
+              livenessProbe:  { httpGet: { path: /hc, port: http }, periodSeconds: 20 }
+              readinessProbe: { httpGet: { path: /health/deep, port: http }, initialDelaySeconds: 5, periodSeconds: 10 }
+              resources: {{ size }}
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ ALL ] } }
+              volumeMounts: [ { name: tmp, mountPath: /tmp } ]
+          volumes:
+            - { name: tmp, emptyDir: { sizeLimit: 1Gi } }
