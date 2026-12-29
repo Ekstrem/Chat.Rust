@@ -162,3 +162,37 @@ jobs:
             artifacts/board-amd64.oci.tar
             artifacts/oci-receipt.json
           if-no-files-found: error
+
+  # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
+  ghcr:
+    runs-on: ubuntu-latest
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Short revision
+        id: revision
+        run: echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push chat-board
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/board/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/ekstrem/chat-board:sha-${{ steps.revision.outputs.sha7 }}
+          build-args: |
+            CHAT_RUST_REVISION=${{ github.sha }}
+            DTF_REVISION=${{ env.DTF_REVISION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
