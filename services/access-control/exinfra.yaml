@@ -1,6 +1,6 @@
-# Chat AccessControl (Rust) вЂ” РєР°СЂС‚РѕС‡РєР° РєРѕРЅРІРµР№РµСЂР° ExInfra (ADR-0009). РљР°С‚Р°Р»РѕРі services/access-control/.
-# HTTP-РєРѕРЅС‚СЂР°РєС‚ РїР°СЂРёС‚РµС‚РµРЅ .NET (routes /access/*, С‚РѕС‚ Р¶Рµ JWT), РїР»СЋСЃ gRPC-РїРёР»РѕС‚ РЅР° 127.0.0.1 (localhost-only).
-# РџРѕСЂС‚ 8080 (PORT), Service 8092 вЂ” С‡С‚РѕР±С‹ Messages (Services__AccessControl) Рё РєР»РёРµРЅС‚С‹ С…РѕРґРёР»Рё РїРѕ РїСЂРµР¶РЅРµРјСѓ РёРјРµРЅРё/РїРѕСЂС‚Сѓ.
+# Chat AccessControl (Rust) — карточка конвейера ExInfra (ADR-0009): services/access-control/exinfra.yaml.
+# HTTP-паритет .NET (routes /access/*, тот же JWT), gRPC-пилот только на 127.0.0.1. Порт контейнера 8080 (PORT),
+# Service 8092 — прежнее имя/порт; external_ips сохранён из прежней карточки.
 name: chat-accesscontrol
 kind: http
 display: Chat AccessControl (Rust)
@@ -11,12 +11,13 @@ health: { shallow: /hc, deep: /health/deep }
 replicas: { test: 1, stage: 1, prod: 1 }
 security: edge
 api: { gravitee: "", direct: true }
+external_ips: [100.88.114.23]
 db:
   template: budgetcqrs
   connections:
     - { env: CHAT_POSTGRES_URL,      role: chat-accesscontrol,      key: url }
     - { env: CHAT_READ_POSTGRES_URL, role: chat-accesscontrol-read, key: url }
-    - { env: CHAT_JWT_SIGNING_KEY,   secret: chat-{env},            key: JWT_SIGNING_KEY }
+    - { env: CHAT_JWT_SIGNING_KEY,   secret: chat-connections,      key: JWT_SIGNING_KEY }
 env:
   PORT: "8080"
   AuthMode: required
