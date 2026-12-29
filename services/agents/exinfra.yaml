@@ -20,6 +20,6 @@ env:
   PORT: "8091"
   AuthMode: required
   CHAT_ENVIRONMENT: Production
-metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
+metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
 labels: { service: chat-agents, job: chat }
 links: { repo: Ekstrem/Chat.Rust }

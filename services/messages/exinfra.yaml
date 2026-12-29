@@ -28,7 +28,7 @@ env:
   CHAT_ACCESS_CONTROL_TRANSPORT: http
   CHAT_SSE_HEARTBEAT_MS: "15000"
   Services__AccessControl: http://chat-accesscontrol:8092/
-metrics: { rps: http_requests_total, latency: http_request_duration_seconds_bucket }
+metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
 labels: { service: chat-messages, job: chat }
 links: { repo: Ekstrem/Chat.Rust }
 raw:
