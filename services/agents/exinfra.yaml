@@ -3,7 +3,7 @@
 name: chat-agents
 kind: http
 display: Chat Agents (Rust)
-build: { dockerfile: Dockerfile, context: ".." }
+build: { dockerfile: Dockerfile, context: "../.." }
 port: 8091
 service_port: 8091
 health: { shallow: /hc, deep: /health/deep }
