@@ -67,7 +67,7 @@
 - Артефакт `access-control-amd64-oci` независимо скачан и повторно проверен: manifest `sha256:2a62d1d3b0b7e2c82806a6dcf59d35b48d0756b52096083a1f58cae6f4fc3ee1`, config `sha256:44cf85d906d9ca264f0441c9315aeed72a9a358c13dab893b371c09e34501adf`, layout index `sha256:28f80d0b9eb195fe43f2ba81fe326dae4258c9db03bee6649fbee80f05762773`, 20 слоёв.
 - `verify_oci_image.py` подтвердил platform `linux/amd64`, source `a1cd9c1f750a1ec1ce05f3bf6593fd2231a629ab` и DTF `53c806b236cda8874f72b644e75410f6c986dc13`.
 - HTTP differential artifact — PASS; async delegation projection учитывается bounded wait, а не случайный retry.
-- `/hc` и `/health` реализованы; default HTTP port — 8080. `access-control` service label и существующие маршруты не изменены. `DEPLOYMENT.md` содержит env и rollback contract.
+- `/hc` и `/health` реализованы; default HTTP port — 8080. В AC-10 метка сервиса — `chat-access`; после переименования — `access-control`. Маршруты не изменены. `DEPLOYMENT.md` содержит env и rollback contract.
 
 ## Полный перенос исходных test cases AC-TC
 

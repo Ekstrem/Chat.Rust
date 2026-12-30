@@ -1,12 +1,15 @@
 # План: имена микросервисов и namespaces в Chat.Rust
 
-Статус: **проект, поправки @DO от 2026‑12‑30 учтены** · дата 2026‑12‑30 · автор: @MRD (Rust)
+Статус: **имена согласованы с @DO, переименование в main с `761c2c5`** · дата 2026‑12‑30 · автор: @MRD (Rust)
 
 ## 1. Решение по именам
 
 | Уровень | Имя |
 |---|---|
-| Репозиторий / приложение — namespace верхнего уровня, метка `job` в Prometheus, префикс образов GHCR (`ghcr.io/ekstrem/agentscommunication/…`) | **agentscommunication** |
+| Логическое имя приложения | **AgentsCommunication** |
+| Репозиторий, продукт ExInfra и пространства имён Kubernetes | `Chat.Rust`, `chat`, `chat-*` — без изменений |
+| Общий `job` в Prometheus | `agents-communication` |
+| Префикс образов GHCR | `ghcr.io/ekstrem/agentscommunication/` |
 | Микросервисы — identity, Prometheus `service_name`, k8s/exinfra `name`, суффикс образа | **messages**, **agents**, **access-control**, **board** |
 
 Правила:
@@ -48,10 +51,10 @@
 
 | Метка / метрика | Сегодня | После |
 |---|---|---|
-| `service_name` (OTel `service.name`, все автоматические метрики: `http_server_request_duration_seconds`, `db_client_*`, `eventbus_*`, `process_*`) | `chat-messages` / `chat-agents` / `chat-access`; у Board метрик нет | `messages` / `agents` / `access-control`; у Board — без изменений (добавление метрик в скоут не входит) |
+| `service` и `service_name` на метрике идентичности | `chat-messages` / `chat-agents` / `chat-access` | `messages` / `agents` / `access-control`. У Board нет `/metrics`; новые метрики не добавляются. |
 | `job` (scrape job из `labels.job`) | `chat` | `agents-communication` |
 | `service` (`labels.service`) | `chat-*` | имя микросервиса |
-| Кастомные family | `chat_service_info`, `chat_sse_events_sent_total`, `chat_process_cpu_time_seconds_total` | `messages_service_info`, `agents_service_info`, `access_control_service_info`, `messages_sse_events_sent_total`, `messages_process_cpu_time_seconds_total` |
+| Семейства метрик | `chat_service_info`, `chat_sse_events_sent_total`, `chat_process_cpu_time_seconds_total`, `chat_process_memory_working_set_bytes` | `messages_service_info`, `agents_service_info`, `access_control_service_info`, `messages_sse_events_sent_total`, `messages_process_cpu_time_seconds_total`, `messages_process_memory_working_set_bytes` |
 
 Имена семантических метрик OTel не меняются — меняются только значения меток и имена кастомных family. Дашборды и алерты, ссылающиеся на `chat_service_info` / `service="chat-*"`, в этом репозитории отсутствуют (платформенный репозиторий) — обновить при переименовании метрик.
 
@@ -65,16 +68,16 @@
 | 4 | Gates: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build`, `cargo test` в 4 workspace; PostgreSQL‑suite в CI | 0,5 д |
 | **Итого** | | **2–2,5 чел‑дня** |
 
-Порядок: валидация имён → этап 1 (ничего не меняет, показывает точный diff) → 2 → 3 → 4 → отдельная ветка, PR, merge по решению владельца.
+Порядок: валидация имён → [dry-run](service-naming-dry-run-report.md) → переименование → проверки локально и в ветке → fast-forward в main → CI и проверка GHCR.
 
-## 5. Что провалидировать (статус)
+Отчёт воспроизводится командой `python tools/service_rename_dry_run.py --root <каталог экспорта 90875d8>`. Без `--root` проверяется текущая версия. Сравнение метрик проверяется отдельно: `python -B -m unittest discover -s tools -p test_service_metrics.py`.
 
-1. ~~Таблица имён из §1 и kebab‑написание идентичности~~ — подтверждено.
-2. Prometheus (§3): значения `service_name`/`job`, переименование кастомных family `chat_*` → `<контекст>_*`; где живут дашборды/алерты и кто их обновляет.
-3. ~~GHCR: новые пакеты~~ — исправлено по @DO: используются существующие `ghcr.io/ekstrem/agentscommunication/{…}`, пакетов создавать не нужно.
-4. Подтверждение границ: имена событий `chat.*`, gRPC‑пакет `chat.agents.v1`, JWT‑issuer `"chat"`, доменные типы `Chat*` не переименовываются.
-5. Платформа (@DO, после merge): фиксация старых `db.role`/`database` и `chat-connections` в exinfra; `Services__AccessControl` в prod overlay → `http://access-control:8092/`.
+## 5. Границы поставки
 
-## 6. Открытый вопрос к @DO
+1. Rust: имена, метрики, сборка и выпуск образов в существующие пакеты GHCR. Домен и внешние контракты не меняются.
+2. Платформа (@DO): до доставки закрепить прежние `db.role`/`database` и Secret, проверить сгенерированные имена (например, `chat-test-chat-messages` и `chat-messages-db`, а не `chat-test-messages` и `messages-db`). Сохранение ссылок в исходных карточках само по себе этого не гарантирует.
+3. Платформа: обновить `Services__AccessControl` в prod overlay на `http://access-control:8092/`, проверить DNS и маршруты, перевести дашборды и алерты. Выпуск образов не означает выкладку.
 
-Метка `job`: `agents-communication` для всех четырёх сервисов (как сегодня `job: chat`) или отдельный job на сервис. В плане — `agents-communication`.
+## 6. Решение по меткам
+
+@DO подтвердил единый `job: agents-communication` для четырёх сервисов и отдельное значение `labels.service` для каждого (`d5e64a3c`). В самих сервисах метки идентичности относятся к `*_service_info`, не ко всем рядам HTTP, БД или процесса.

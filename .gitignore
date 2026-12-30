@@ -4,3 +4,5 @@
 *.rs.bk
 **/bin/
 **/obj/
+__pycache__/
+*.pyc

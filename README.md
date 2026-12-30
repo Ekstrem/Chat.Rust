@@ -221,7 +221,7 @@ replayed on the standby. JWT/AccessControl is required by default; use
 
 The Kubernetes source base is `deploy/cqrs` (render with `kubectl kustomize deploy/cqrs`).
 It defines two Deployments and two internal Services; it does not provision databases
-or alter gateway routing. Replace `messages:cqrs-local` in the environment overlay
+or alter gateway routing. Replace `chat-messages:cqrs-local` in the environment overlay
 with the built image. The environment supplies three existing Secrets:
 
 - `messages-command-postgres`: `CHAT_POSTGRES_URL`, `CHAT_READ_POSTGRES_URL`.

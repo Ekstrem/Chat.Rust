@@ -47,7 +47,7 @@
 ## Доказательства AG-05
 
 - 2 standalone PostgreSQL HTTP suites PASS; 4 storage suites повторно PASS после подключения durable registry append.
-- Проверены retry/no-op token, concurrent session race, open commands, service product scopes, EX/bypass rules, Remove без registry event и agents metrics.
+- Проверены retry/no-op token, concurrent session race, open commands, service product scopes, EX/bypass rules, Remove без registry event и метрики Agents.
 - Квитанция — `golden/http-results.json`. Это не dev/prod приёмка.
 
 ## Registry Events и SSE AG-06
@@ -93,7 +93,7 @@
 - Двухпроцессный .NET↔Rust differential — **42/42 cases PASS** по HTTP, SSE и gRPC; counts `DomainEvents|agents|reservations|registry_events = 6|3|2|5` совпали.
 - CI run `52105571965`: Cargo/PG verify, differential и AMD64 OCI — все PASS.
 - OCI независимо скачан и проверен: manifest `sha256:76a061e0723dd8d4707a50f3cf537b8864caae77cf5ba5f8d780170f15707673`, 20 слоёв, source `c088e1d998784f07cf58d376b36025d34010b1a7`.
-- Dockerfile, env/rollback docs и single-writer runbook готовы. `agents` label не меняется, HTTP port 8080, `/hc` + `/health`.
+- Dockerfile, env/rollback docs и single-writer runbook готовы. В квитанции AG-09 метка сервиса — `chat-agents`; после переименования — `agents`. HTTP port 8080, `/hc` + `/health`.
 - Поимённый test audit: Domain **21/21 cases Mapped**, Missing=0; Integration **3/12 Mapped**, 9 Unreviewed с конкретными пробелами. TC-FULL не заявляется.
 
 Квитанции: `golden/differential-results.json`, `golden/artifact-results.json`, `test-case-parity.md`. Dev/prod не менялся.

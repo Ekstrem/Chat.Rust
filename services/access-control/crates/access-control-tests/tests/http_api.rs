@@ -223,7 +223,14 @@ async fn auth_grant_revoke_retry_metrics_and_throttle_work_over_real_postgres() 
     assert_eq!(get(&app, "/health", None).await.0, StatusCode::OK);
     let metrics = get(&app, "/metrics", None).await;
     assert_eq!(metrics.0, StatusCode::OK);
-    assert!(metrics.2.contains("access-control"));
+    let identity = metrics
+        .2
+        .lines()
+        .find(|line| line.starts_with("access_control_service_info{"))
+        .expect("missing access-control identity gauge");
+    assert!(identity.contains(r#"service="access-control""#));
+    assert!(identity.contains(r#"service_name="access-control""#));
+    assert!(identity.ends_with(" 1"));
     assert!(!metrics.2.contains("Authorization"));
     assert_eq!(
         get(&app, "/access/rights?product=Chat&role=%40BE", None)

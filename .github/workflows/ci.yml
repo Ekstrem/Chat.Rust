@@ -50,6 +50,8 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Check Prometheus service identity comparisons
+        run: python3 -B -m unittest discover -s tools -p test_service_metrics.py
       - name: PostgreSQL Event Store integration
         working-directory: DigiTFactory.Rust.Libraries
         run: cargo test -p dtf-commandrepo-postgres --test postgres --locked -- --ignored

@@ -183,9 +183,12 @@ def metric_service_label(body, side):
     if not isinstance(body, str):
         raise AssertionError({"metricsBody": body})
     gauge, service = METRIC_IDENTITY[side]
-    if gauge in body and f'service="{service}"' in body:
-        return {"service": service}
-    raise AssertionError(f"{gauge} with service={service} is missing")
+    for line in body.splitlines():
+        if line.startswith(gauge + "{"):
+            labels = {item.strip() for item in line[len(gauge) + 1:].split("}", 1)[0].split(",")}
+            if {f'service="{service}"', f'service_name="{service}"'} <= labels:
+                return {"service": service}
+    raise AssertionError(f"{gauge} with service and service_name set to {service} is missing")
 
 
 class Differential:

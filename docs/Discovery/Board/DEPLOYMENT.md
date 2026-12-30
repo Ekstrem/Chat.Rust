@@ -4,6 +4,7 @@ Board остаётся read-only projection. Этот документ опис�
 
 ## Runtime contract
 
+- ExInfra: `name: board`, `labels.service: board`, `labels.job: agents-communication`. Это метки конфигурации, не новый endpoint. Ссылки `role: chat-board` и `secret: chat-connections` сохраняются.
 - `CHAT_BIND_ADDR=0.0.0.0:8080` по умолчанию; anonymous `/hc` (`Healthy`) и `/health` (`{"status":"ok"}`).
 - `CHAT_BOARD_POSTGRES_URL=postgres://user:password@host:5432/BoardDb?sslmode=disable` или `ConnectionStrings__BoardDb` в .NET `Host=...;Port=...;Database=...;Username=...;Password=...;SSL Mode=Disable` форме.
 - `CHAT_JWT_SIGNING_KEY` или `Jwt__SigningKey`: минимум 32 UTF-8 bytes; issuer/audience `chat`; bypass отсутствует.

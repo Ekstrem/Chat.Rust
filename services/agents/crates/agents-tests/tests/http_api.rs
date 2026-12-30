@@ -468,13 +468,18 @@ async fn register_query_auth_retry_noop_metrics_and_remove_work_over_real_postgr
     );
     let metrics = get(&app, "/metrics", None).await;
     assert_eq!(metrics.0, StatusCode::OK);
-    assert!(metrics.2.contains("agents"));
+    let identity = metrics
+        .2
+        .lines()
+        .find(|line| line.starts_with("agents_service_info{"))
+        .expect("missing agents identity gauge");
+    assert!(identity.contains(r#"service="agents""#));
+    assert!(identity.contains(r#"service_name="agents""#));
+    assert!(identity.ends_with(" 1"));
     assert!(metrics.2.contains("agents/register"));
     // Owner-approved platform exclusion: process_runtime_dotnet_gc is .NET-only.
     // Rust exports real CPU/memory below; no fictitious GC series is emitted.
     for expected in [
-        "agents_service_info",
-        "service=\"agents\"",
         "process_cpu_time_seconds_total",
         "process_memory_usage_bytes",
         "http_server_request_duration",

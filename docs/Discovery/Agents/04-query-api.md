@@ -56,7 +56,7 @@ Frame: `id: <RegistryEventEntry.Id Guid>`, `event: chat.agent-registered.v1|chat
 ## `/hc` и `/metrics`
 
 - `GET /hc` → 200 body `ok`; anonymous допускается. Это liveness без PostgreSQL readiness check.
-- `GET /metrics` → anonymous Prometheus scrape; `agents_service_info{service="agents"}`, HTTP/runtime/process/Npgsql и `messages_sse_events_sent_total{event_type=...}`. Тест проверяет базовые .NET runtime metric names; Rust не должен молча обещать идентичный runtime набор, но contract scrape/service label обязателен к отдельной проверке.
+- `GET /metrics` → анонимный Prometheus scrape. Rust отдаёт `agents_service_info{service="agents",service_name="agents"}`, длительность HTTP-запросов, процессорное время и память процесса. Метрики среды выполнения исходного сервиса и счётчик SSE сервиса Messages в этот набор не входят.
 
 ## Dev-only gRPC CurrentSession
 

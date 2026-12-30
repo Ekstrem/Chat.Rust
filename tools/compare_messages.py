@@ -163,6 +163,7 @@ METRICS = {
     "dotnet": {"service_info": "chat_service_info", "sse_events_sent_total": "chat_sse_events_sent_total"},
     "rust": {"service_info": "messages_service_info", "sse_events_sent_total": "messages_sse_events_sent_total"},
 }
+SERVICE_IDENTITY = {"dotnet": "chat-messages", "rust": "messages"}
 
 
 def messages_metrics(base, side):
@@ -176,6 +177,12 @@ def messages_metrics(base, side):
         sample = next(line for line in samples if line.startswith(f"{name}{{"))
         raw_labels, values = sample[len(name) + 1:].split("}", 1)
         labels = dict((key, value.strip('"')) for key, value in (pair.split("=", 1) for pair in raw_labels.split(",")))
+        if logical == "service_info":
+            # Validate the actual sample before normalizing the two intentional differences.
+            for key in ("service", "service_name"):
+                if labels.get(key) != SERVICE_IDENTITY[side]:
+                    raise AssertionError(f"{side} {name}: unexpected {key}={labels.get(key)!r}")
+                labels[key] = "messages"
         schema[logical] = dict(type=metric_type, labels=labels, value=int(values.split()[0]))
     return code, dict(contentType=content_type, metrics=schema)
 
