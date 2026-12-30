@@ -1,0 +1,165 @@
+name: Chat client on native Rust containers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  messages:
+    uses: ./.github/workflows/native-oci.yml
+    with:
+      service: messages
+      dtf_revision: 53c806b236cda8874f72b644e75410f6c986dc13
+  access:
+    uses: ./.github/workflows/native-oci.yml
+    with:
+      service: access-control
+      dtf_revision: 53c806b236cda8874f72b644e75410f6c986dc13
+
+  test:
+    needs: [messages, access]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04, machine: x86_64}
+          - {arch: arm64, runner: ubuntu-24.04-arm, machine: aarch64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ matrix.arch }}
+      DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: fixture_messages
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fixture_messages"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat
+          ref: 1a2f11509d9720184ce6003b9d87e9fdf76e607c
+          path: client
+          sparse-checkout: dsh-plugin-chat
+          persist-credentials: false
+      - name: Verify the unmodified client and native runner
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+          MESSAGE_ID: ${{ needs.messages.outputs.artifact }}
+          ACCESS_ID: ${{ needs.access.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          test "$FIXTURE_RUNNER" = github-hosted
+          [[ "$MESSAGE_ID" =~ ^[0-9]+$ && "$ACCESS_ID" =~ ^[0-9]+$ && "$ACCESS_ID" != "$MESSAGE_ID" ]]
+          test "$GITHUB_REPOSITORY" = Ekstrem/Chat.Rust
+          test "$(uname -m)" = '${{ matrix.machine }}'
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C client rev-parse HEAD)" = 1a2f11509d9720184ce6003b9d87e9fdf76e607c
+          test "$(git -C client rev-parse HEAD:dsh-plugin-chat)" = d3b1bfe92e7621e3ace2d517f97f28e733b7365d
+          git -C client diff --exit-code HEAD -- dsh-plugin-chat
+          node --check tools/check_chat_client.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.messages.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/messages
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.access.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/access-control
+      - name: Verify both archives from this run before starting either container
+        env:
+          MESSAGE_SHA: ${{ needs.messages.outputs.archive_sha }}
+          MESSAGE_INDEX: ${{ needs.messages.outputs.index_digest }}
+          ACCESS_SHA: ${{ needs.access.outputs.archive_sha }}
+          ACCESS_INDEX: ${{ needs.access.outputs.index_digest }}
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error title=Client archives::Failed at shell line $LINENO for $ARCH"' ERR
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+          load() (
+            local svc=$1 sha=$2 index=$3
+            cd "$RUNNER_TEMP/$svc"
+            [[ "$sha" =~ ^[0-9a-f]{64}$ && "$index" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s  release.oci.tar\n' "$sha" | sha256sum --check
+            skopeo inspect --raw oci-archive:release.oci.tar | cmp - index.json
+            test "sha256:$(sha256sum index.json | cut -d' ' -f1)" = "$index"
+            verify=(python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --platform "linux/$ARCH"
+                    --service "$svc" --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION")
+            "${verify[@]}" --out native.json
+            jq -e --slurpfile checked native.json --arg platform "linux/$ARCH" --arg svc "$svc" --arg digest "$index" '
+              .service == $svc and .indexDigest == $digest and
+              ([.images[] | select(.platform == $platform) | del(.layoutIndexDigest)] ==
+               [$checked[0] | del(.layoutIndexDigest)])' release.json
+            skopeo copy oci-archive:release.oci.tar "docker-daemon:fixture-$svc:$GITHUB_SHA"
+            docker image inspect "fixture-$svc:$GITHUB_SHA" > loaded.json
+            "${verify[@]}" --inspect loaded.json --out checked.json
+            cmp native.json checked.json
+          )
+          load messages "$MESSAGE_SHA" "$MESSAGE_INDEX"
+          load access-control "$ACCESS_SHA" "$ACCESS_INDEX"
+      - name: Send and read with the pinned plugin, restart, then check durable state
+        env:
+          FIXTURE_RUNNER: ${{ runner.environment }}
+          PG_ID: ${{ job.services.postgres.id }}
+          TEST_NETWORK: ${{ job.services.postgres.network }}
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error title=Client fixture::Failed at shell line $LINENO for $ARCH" >&2' ERR
+          [[ -n "$PG_ID" && -n "$TEST_NETWORK" ]]
+          docker exec "$PG_ID" createdb -U postgres fixture_access
+          CHAT_JWT_SIGNING_KEY=$(openssl rand -hex 32)
+          export CHAT_JWT_SIGNING_KEY
+          token() {
+            python3 -B -c 'import os,sys; from tools import compare_agents as a; a.KEY=os.environ["CHAT_JWT_SIGNING_KEY"]; print(a.token("Chat", *sys.argv[1:]))' "$@"
+          }
+          CHAT_ACCESS_CONTROL_TOKEN=$(token @Messages service)
+          FIXTURE_SENDER=$(token @SENDER agent)
+          FIXTURE_READER=$(token @READER agent)
+          export CHAT_ACCESS_CONTROL_TOKEN FIXTURE_SENDER FIXTURE_READER
+          common=(--pull never --network "$TEST_NETWORK" -e AuthMode=required -e CHAT_ENVIRONMENT=Production -e CHAT_JWT_SIGNING_KEY)
+          db='postgresql://postgres:chat_dev@postgres:5432/fixture_access?sslmode=disable'
+          docker run -d --name fixture-access "${common[@]}" -p 127.0.0.1:18092:8080 \
+            -e CHAT_POSTGRES_URL="$db" -e CHAT_READ_POSTGRES_URL="$db" "fixture-access-control:$GITHUB_SHA"
+          trap 'docker rm -f fixture-messages fixture-access >/dev/null 2>&1 || true' EXIT
+          ready() {
+            curl -fsS --max-time 3 --retry 20 --retry-all-errors --retry-delay 1 "http://127.0.0.1:$1/health" -o /dev/null
+          }
+          ready 18092
+          db='postgresql://postgres:chat_dev@postgres:5432/fixture_messages?sslmode=disable'
+          docker run -d --name fixture-messages "${common[@]}" -p 127.0.0.1:18080:8080 \
+            -e CHAT_POSTGRES_URL="$db" -e CHAT_READ_POSTGRES_URL="$db" -e DEPLOYMENT_PROFILE=BudgetCqrs \
+            -e CHAT_ACCESS_CONTROL_TRANSPORT=http -e CHAT_ACCESS_CONTROL_URL=http://fixture-access:8080/ \
+            -e CHAT_ACCESS_CONTROL_TOKEN "fixture-messages:$GITHUB_SHA"
+          unset CHAT_JWT_SIGNING_KEY CHAT_ACCESS_CONTROL_TOKEN
+          ready 18080
+          client=(node tools/check_chat_client.mjs --isolated-runner)
+          id=$("${client[@]}" send)
+          [[ "$id" =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]
+          sql() { docker exec "$PG_ID" psql -U postgres -XqAt -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
+          audit() {
+            test "$(sql fixture_access 'SELECT (SELECT count(*) FROM "Commands"."DomainEvents"), (SELECT count(*) FROM "ReadModel"."agent_access"), (SELECT count(*) FROM "ReadModel"."delegation_audit");')" = '0|0|0'
+            test "$(sql fixture_messages 'SELECT (SELECT count(*) FROM "Commands"."DomainEvents"), (SELECT count(*) FROM "ReadModel"."integration_events"), (SELECT count(*) FROM "ReadModel"."messages"), (SELECT count(*) FROM "ReadModel"."inbox"), (SELECT count(*) FROM "ReadModel"."last_read");')" = '1|1|1|1|1'
+            test "$(sql fixture_messages 'SELECT m."Id" FROM "ReadModel"."messages" m JOIN "ReadModel"."inbox" i ON i."MessageId"=m."Id" JOIN "ReadModel"."last_read" c ON (c."Role",c."Product",c."LastReadAt")=(i."Role",i."Product",m."Timestamp");')" = "$id"
+          }
+          audit
+          docker stop fixture-messages
+          docker restart fixture-access
+          ready 18092
+          docker start fixture-messages
+          ready 18080
+          again=$("${client[@]}" verify "$id")
+          test "$again" = "$id"
+          audit
+          echo "::notice title=Verified Chat client::$ARCH $GITHUB_SHA plugin=d3b1bfe92e76 id=$id 401/403 send=1 can-write=1 inbox=1 HTTP-recent=1 search=1 repeat=0 restart=ok DB=1 rights=0"
