@@ -170,6 +170,12 @@ jobs:
           .venv/bin/python -B tools/check_agents_replay.py --isolated-runner --check-restart
           --rust services/agents/target/debug/agents-api
           --pg-bin "$(pg_config --bindir)"
+      - name: Verify live Rust bindings on notification and reservation failures
+        timeout-minutes: 5
+        run: >-
+          .venv/bin/python -B tools/check_agents_replay.py --isolated-runner --check-registry-failure
+          --rust services/agents/target/debug/agents-api
+          --pg-bin "$(pg_config --bindir)"
 
   image:
     runs-on: ubuntu-latest
