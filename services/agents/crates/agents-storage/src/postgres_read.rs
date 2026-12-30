@@ -1,10 +1,14 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use agents_internal_contracts::AgentReadModel;
 use dtf_readrepo_postgres::map_sqlx_error;
 use dtf_seedworks::RepositoryError;
 use sqlx::{PgPool, Postgres, Row};
-use tokio::sync::{RwLock, RwLockWriteGuard};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
 pub(crate) const SELECT_AGENT: &str = r#"SELECT
@@ -14,7 +18,62 @@ pub(crate) const SELECT_AGENT: &str = r#"SELECT
 #[derive(Clone)]
 pub struct PostgresAgentsReadStore {
     pool: PgPool,
-    binding_changes: Arc<RwLock<HashMap<Uuid, i64>>>,
+    binding_changes: Arc<RwLock<BindingState>>,
+}
+
+#[derive(Default)]
+struct BindingState {
+    versions: HashMap<Uuid, i64>,
+    unconfirmed: HashSet<String>,
+}
+
+impl BindingState {
+    fn check(&self, product: &str) -> Result<(), RepositoryError> {
+        if self.unconfirmed.contains(product) {
+            return Err(RepositoryError::Failure(
+                "Agents binding change incomplete; offline audit required".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A durable command can leave the projection and reservation agreeing on the
+/// *former* owner. Dropping an unfinished change must not certify that snapshot.
+pub struct BindingChange {
+    state: OwnedRwLockWriteGuard<BindingState>,
+    pending: Option<String>,
+}
+
+impl BindingChange {
+    pub fn begin(&mut self, product: &str) -> Result<(), RepositoryError> {
+        self.state.check(product)?;
+        self.pending = Some(product.to_owned());
+        Ok(())
+    }
+
+    pub fn unchanged(mut self) {
+        self.pending = None;
+    }
+
+    pub fn registered(mut self, id: Uuid, version: i64) {
+        self.state.versions.insert(id, version);
+        self.pending = None;
+    }
+
+    pub fn released(mut self, id: Uuid) {
+        self.state.versions.remove(&id);
+        self.pending = None;
+    }
+}
+
+impl Drop for BindingChange {
+    fn drop(&mut self) {
+        // Still under the write lock. Only a fresh, audited startup can clear a gap.
+        if let Some(product) = self.pending.take() {
+            self.state.unconfirmed.insert(product);
+        }
+    }
 }
 
 impl PostgresAgentsReadStore {
@@ -28,8 +87,11 @@ impl PostgresAgentsReadStore {
     // In the single writer, serialize reserve → durable event → release with
     // snapshots, but never block the asynchronous projector. A → B → A may
     // restore an identical reservation before the new RegisteredAt is visible.
-    pub async fn binding_change(&self) -> RwLockWriteGuard<'_, HashMap<Uuid, i64>> {
-        self.binding_changes.write().await
+    pub async fn binding_change(&self) -> BindingChange {
+        BindingChange {
+            state: self.binding_changes.clone().write_owned().await,
+            pending: None,
+        }
     }
 
     pub fn pool(&self) -> &PgPool {
@@ -98,7 +160,8 @@ impl PostgresAgentsReadStore {
         // session DTO. A missing row on either side invalidates the WHOLE set.
         tokio::time::timeout(Duration::from_millis(750), async {
             loop {
-                let versions = self.binding_changes.read().await;
+                let state = self.binding_changes.read().await;
+                state.check(product)?;
                 let rows = sqlx::query(
                     r#"SELECT a.*,
                     a."Id" IS NULL OR r."Role" IS NULL OR a."RegisteredAt" IS NULL
@@ -115,13 +178,14 @@ impl PostgresAgentsReadStore {
                 .map_err(|error| map_sqlx_error("list Agent session bindings", error))?;
                 if rows.iter().all(|row| {
                     !row.get::<bool, _>("stale")
-                        && versions
+                        && state
+                            .versions
                             .get(&row.get::<Uuid, _>("Id"))
                             .is_none_or(|v| row.get::<i64, _>("Version") == *v)
                 }) {
                     return rows.into_iter().map(decode_agent).collect();
                 }
-                drop(versions);
+                drop(state);
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })

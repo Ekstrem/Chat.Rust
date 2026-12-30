@@ -16,7 +16,7 @@ pub use postgres_event_store::{
     AgentEventStreamRehydrator, PostgresAgentEventStoreHandler, PostgresAgentsStore,
 };
 pub use postgres_projection::{PostgresAgentEventHandler, PostgresAgentProjectionWriter};
-pub use postgres_read::PostgresAgentsReadStore;
+pub use postgres_read::{BindingChange, PostgresAgentsReadStore};
 pub use projection::AgentProjectionWriter;
 pub use registry::{AgentRegistryFactory, RegistryEventLog, RegistryStoredEvent};
 pub use reservation::{AgentSessionReservation, AgentSessionReservationStore};

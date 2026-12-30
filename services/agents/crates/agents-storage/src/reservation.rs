@@ -132,7 +132,7 @@ impl AgentSessionReservationStore {
     }
 
     pub async fn release(&self, product: &str, role: &str) -> Result<(), RepositoryError> {
-        sqlx::query(
+        let deleted = sqlx::query(
             r#"DELETE FROM "ReadModel"."agent_session_reservations"
                WHERE "Product" = $1 AND "Role" = $2"#,
         )
@@ -141,6 +141,13 @@ impl AgentSessionReservationStore {
         .execute(&self.pool)
         .await
         .map_err(|error| map_sqlx_error("release Agent session reservation", error))?;
+        // An already absent reservation is a valid no-op. A suppressed DELETE
+        // can also report zero affected rows, but must not certify a release.
+        if deleted.rows_affected() == 0 && self.current(product, role).await?.is_some() {
+            return Err(RepositoryError::Failure(
+                "Agent reservation not released".into(),
+            ));
+        }
         Ok(())
     }
 

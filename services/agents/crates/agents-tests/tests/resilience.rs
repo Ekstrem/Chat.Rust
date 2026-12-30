@@ -48,6 +48,10 @@ async fn fixture() -> (String, PgPool, Router) {
 }
 
 fn jwt(role: &str, kind: &str) -> String {
+    product_jwt("Chat", role, kind)
+}
+
+fn product_jwt(product: &str, role: &str, kind: &str) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -56,7 +60,7 @@ fn jwt(role: &str, kind: &str) -> String {
         &Header::new(Algorithm::HS256),
         &json!({
             "iss":"chat", "aud":"chat", "exp":now+600,
-            "product":"Chat", "role":role, "kind":kind,
+            "product":product, "role":role, "kind":kind,
         }),
         &EncodingKey::from_secret(KEY.as_bytes()),
     )
@@ -83,6 +87,12 @@ async fn request(
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    if status == StatusCode::SERVICE_UNAVAILABLE && uri.starts_with("/agents/session-bindings?") {
+        assert!(
+            bytes.is_empty(),
+            "an unavailable snapshot must have no body"
+        );
+    }
     let value = if bytes.is_empty() {
         Value::Null
     } else {
@@ -278,6 +288,205 @@ async fn bindings_fail_closed_while_rebind_or_deregister_projection_is_blocked()
             None => assert_eq!(rows, json!([])),
         }
     }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn partial_deregistration_blocks_only_its_product_even_after_old_token_retries() {
+    let service = jwt("@service", "service");
+    let other = product_jwt("XDiary", "@service", "service");
+    let reject = "RAISE EXCEPTION 'fixture failure'";
+    for (operation, table, action, first_status, notifications) in [
+        ("INSERT", "registry_events", reject, StatusCode::OK, 1),
+        (
+            "DELETE",
+            "agent_session_reservations",
+            reject,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            2,
+        ),
+        (
+            "DELETE",
+            "agent_session_reservations",
+            "RETURN NULL",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            2,
+        ),
+    ] {
+        let (_, pool, app) = fixture().await;
+        let register = register_body(Uuid::new_v4(), "@A", "old-session");
+        let release = json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@A"});
+        assert_eq!(
+            post(&app, "/agents/register", None, register.clone())
+                .await
+                .0,
+            StatusCode::OK
+        );
+        wait_session(&app, &service, "@A", Some("old-session")).await;
+        let before = committed_rows(&pool).await;
+        let lock = block_projection(&pool).await;
+        sqlx::raw_sql(&format!(
+            r#"
+            CREATE FUNCTION refuse_release() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN {action}; END; $$;
+            CREATE TRIGGER refuse_release BEFORE {operation} ON "ReadModel"."{table}"
+                FOR EACH ROW EXECUTE FUNCTION refuse_release();"#
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            post(&app, "/agents/deregister", None, release.clone())
+                .await
+                .0,
+            first_status
+        );
+        let gap = committed_rows(&pool).await;
+        assert_eq!(gap[0].as_array().unwrap().len(), 2);
+        assert_eq!(gap[1].as_array().unwrap().len(), notifications);
+        assert_eq!(gap[2], before[2]); // Both sources still agree on the former owner.
+        assert_eq!(gap[3], before[3]);
+        assert_eq!(
+            bindings(&app, &service).await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        sqlx::query(&format!(
+            r#"DROP TRIGGER refuse_release ON "ReadModel"."{table}""#
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Even a replay of the earlier *registration* cannot certify the old binding.
+        for (path, body) in [
+            ("/agents/deregister", release),
+            ("/agents/register", register),
+        ] {
+            assert_eq!(post(&app, path, None, body).await.0, StatusCode::OK);
+            assert_eq!(
+                bindings(&app, &service).await.0,
+                StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
+        assert_eq!(
+            request(
+                &app,
+                "GET",
+                "/agents/session-bindings?product=XDiary",
+                Some(&other),
+                None
+            )
+            .await,
+            (StatusCode::OK, json!([]))
+        );
+        let fresh = register_body(Uuid::new_v4(), "@B", "new-session");
+        assert_eq!(
+            post(&app, "/agents/register", None, fresh).await.0,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(committed_rows(&pool).await, gap);
+        lock.rollback().await.unwrap();
+        if operation == "DELETE" {
+            wait_session(&app, &service, "@A", None).await;
+        }
+        assert_eq!(
+            bindings(&app, &service).await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        drop(app);
+        assert!(
+            build_postgres_app(pool.clone(), pool, AgentsAuth::required(KEY).unwrap())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn cancelled_request_keeps_release_fenced_until_publication_finishes() {
+    let (_, pool, app) = fixture().await;
+    let service = jwt("@service", "service");
+    let register = register_body(Uuid::new_v4(), "@A", "old-session");
+    assert_eq!(
+        post(&app, "/agents/register", None, register).await.0,
+        StatusCode::OK
+    );
+    wait_session(&app, &service, "@A", Some("old-session")).await;
+
+    // Let the ES commit, but keep the publisher waiting before the INSERT.
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query(r#"LOCK TABLE "ReadModel"."registry_events" IN SHARE MODE"#)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    let release = json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@A"});
+    let client = app.clone();
+    let body = release.clone();
+    let caller = tokio::spawn(async move { post(&client, "/agents/deregister", None, body).await });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while scalar(&pool, r#"SELECT COUNT(*) FROM "Commands"."DomainEvents""#).await != 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    caller.abort();
+    assert!(caller.await.unwrap_err().is_cancelled());
+    assert_eq!(
+        bindings(&app, &service).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    lock.rollback().await.unwrap();
+
+    wait_session(&app, &service, "@A", None).await;
+    assert_eq!(bindings(&app, &service).await, (StatusCode::OK, json!([])));
+    let saved = committed_rows(&pool).await;
+    assert_eq!(saved[1].as_array().unwrap().len(), 2);
+    assert!(saved[2].is_null());
+    assert_eq!(
+        post(&app, "/agents/deregister", None, release).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(committed_rows(&pool).await, saved);
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn rejected_event_before_commit_preserves_the_owner_and_allows_retry() {
+    let (_, pool, app) = fixture().await;
+    let service = jwt("@service", "service");
+    let register = register_body(Uuid::new_v4(), "@A", "old-session");
+    assert_eq!(
+        post(&app, "/agents/register", None, register).await.0,
+        StatusCode::OK
+    );
+    wait_session(&app, &service, "@A", Some("old-session")).await;
+    let snapshot = bindings(&app, &service).await;
+    assert_eq!(snapshot.0, StatusCode::OK);
+    assert_eq!(snapshot.1[0]["sessionId"], "old-session");
+    let saved = committed_rows(&pool).await;
+    sqlx::query(r#"ALTER TABLE "Commands"."DomainEvents" ADD CONSTRAINT refuse_append CHECK (false) NOT VALID"#)
+        .execute(&pool).await.unwrap();
+    let release = json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@A"});
+    assert_eq!(
+        post(&app, "/agents/deregister", None, release.clone())
+            .await
+            .0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(committed_rows(&pool).await, saved);
+    assert_eq!(bindings(&app, &service).await, snapshot);
+    sqlx::query(r#"ALTER TABLE "Commands"."DomainEvents" DROP CONSTRAINT refuse_append"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        post(&app, "/agents/deregister", None, release).await.0,
+        StatusCode::OK
+    );
+    wait_session(&app, &service, "@A", None).await;
+    assert_eq!(bindings(&app, &service).await, (StatusCode::OK, json!([])));
 }
 
 #[tokio::test]
@@ -696,6 +905,11 @@ async fn registry_failure_after_durable_save_recovers_by_correlation_without_hea
         .unwrap()
         .is_some());
     assert_eq!(store.rebuild().await.unwrap(), 1);
+    assert_eq!(
+        bindings(&app, &jwt("@service", "service")).await.0,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "rebuilding a matching projection cannot replace the missing notification"
+    );
     assert_eq!(
         scalar(
             &pool,

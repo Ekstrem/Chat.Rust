@@ -44,6 +44,7 @@ dependencies = [
  "agents-storage",
  "dtf-eventbus-inmemory",
  "dtf-seedworks",
+ "tokio",
  "uuid",
 ]
 
