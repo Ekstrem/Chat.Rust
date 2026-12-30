@@ -1,0 +1,6 @@
+{
+  "_comment": "Минимальная конфигурация tooling-lint PDR-054 (LoopMaker). Полный loop.config проекта пока не ведётся.",
+  "project": "Chat.Rust",
+  "tooling_lint": "advisory",
+  "tooling_allowed_paths": ["tools/*"]
+}
