@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Agents CI: single-writer .NET -> Rust -> .NET -> Rust, sharing one fresh PostgreSQL DB.
+
+Run only on an isolated runner: the Rust binary listens on all interfaces. No live
+service URLs or existing application databases are accepted. Unlike the two-DB
+differential, this checks the actual persisted payloads, not just HTTP wire parity.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+import tempfile
+import time
+import uuid
+
+import compare_agents as api
+
+
+class Rejected(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Rejected(reason)
+
+
+@contextmanager
+def writer(args, database, side):
+    # This Differential owns only its process. The outer one owns the database.
+    instance = api.Differential(args)
+    port, = api.allocate_listeners(1)
+    base = f"http://127.0.0.1:{port}"
+    common = {"AuthMode": "required", "Sse__HeartbeatMs": "500", "GrpcPilot__Enabled": "false"}
+    try:
+        if side == "dotnet":
+            dsn = instance.dotnet_dsn(database)
+            instance.start_process(side, ["dotnet", str(args.dotnet), "--urls", base], {
+                **common, "DOTNET_ENVIRONMENT": "Production", "Jwt__SigningKey": api.KEY,
+                "ConnectionStrings__CommandDb": dsn, "ConnectionStrings__ReadDb": dsn,
+                "Logging__LogLevel__Default": "Warning",
+            })
+        else:
+            dsn = instance.rust_dsn(database)
+            instance.start_process(side, [str(args.rust)], {
+                **common, "CHAT_ENVIRONMENT": "Production", "CHAT_JWT_SIGNING_KEY": api.KEY,
+                "CHAT_POSTGRES_URL": dsn, "CHAT_READ_POSTGRES_URL": dsn, "PORT": str(port),
+            })
+        instance.wait_ready(side, base)
+        api.metric_service_label(api.http_result(base, "GET", "/metrics")[1], side)
+        yield base
+    finally:
+        instance.cleanup()
+
+
+def replay(base, service, cursor):
+    # Both servers emit their first heartbeat *after* draining historical events.
+    # A 200 followed by heartbeat alone is NOT a successful non-empty replay.
+    events = []
+    with api.open_stream(base, service, cursor) as response:
+        require(response.status == 200, f"SSE HTTP {response.status}")
+        require(response.headers.get_content_type() == "text/event-stream", "not SSE")
+        frame = {}
+        for _ in range(128):
+            raw = response.readline(65537)
+            require(raw and len(raw) <= 65536, "truncated or oversized frame")
+            line = raw.decode().rstrip("\r\n")
+            if line == ": heartbeat" and not frame:
+                return events
+            if not line and frame:
+                data = json.loads(frame["data"])
+                require(set(data) == api.REGISTRY_FIELDS and frame["id"] == data["eventId"] and
+                        frame["event"] == data["eventType"], "v1 envelope mismatch")
+                events.append(data)
+                frame = {}
+            elif line and not line.startswith(":"):
+                key, sep, value = line.partition(":")
+                require(sep and key not in frame, "malformed SSE field")
+                frame[key] = value.lstrip()
+    raise Rejected("missing end of replay")
+
+
+def snapshot(db):
+    # Compare complete old rows, including IDs, sequence numbers and original JSONB.
+    return json.loads(db.psql("shared", '''SELECT jsonb_build_array(
+        coalesce((SELECT jsonb_agg(r ORDER BY "Sequence") FROM "ReadModel"."registry_events" r), '[]'),
+        coalesce((SELECT jsonb_object_agg("CorrelationToken", d) FROM "Commands"."DomainEvents" d), '{}'))'''))
+
+
+def check_bindings(db, base, expected):
+    # Reservations are durable at command completion. Only projections may lag.
+    reserved = json.loads(db.psql("shared", '''SELECT coalesce(jsonb_agg(
+        jsonb_build_array("Product", "Role", "SessionId")), '[]')
+        FROM "ReadModel"."agent_session_reservations"'''))
+    require(sorted(reserved) == sorted([p, r, s] for p, roles in expected.items() for r, s in roles.items()),
+            "session reservations do not match writer history")
+    for product, roles in expected.items():
+        deadline = time.monotonic() + 10
+        service = api.token(product, "@Messages", "service")
+        while True:
+            status, rows = api.http_result(base, "GET", f"/agents/session-bindings?product={product}", service)
+            require(status == 200, f"bindings HTTP {status}")
+            if len(rows) == len(roles) and all(r["product"] == product for r in rows) and (
+                    {r["role"]: r["sessionId"] for r in rows} == roles):
+                break
+            require(time.monotonic() < deadline, "bindings do not match writer history")
+            time.sleep(0.1)
+
+
+def exercise(db):
+    database = "agents_replay_" + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases["shared"] = database
+    journal, commands = [], {}
+    bindings, history, failed = {"Chat": {}, "Other": {}}, [], []
+
+    def write(product, role, session):
+        nonlocal journal, commands
+        token = str(uuid.uuid4())
+        body = {"correlationToken": token, "product": product, "role": role}
+        if session:
+            body["sessionId"] = session
+        action = "register" if session else "deregister"
+        for _ in range(2):
+            status, reply = api.http_result(base, "POST", f"/agents/{action}", api.token(product, role), body)
+            require(status == 200 and reply["success"] is True, f"{side} {action} HTTP {status}")
+        if session:
+            bindings[product][role] = session
+        else:
+            del bindings[product][role]
+        check_bindings(db, base, bindings)
+        entries, log = snapshot(db)
+        require(entries[:-1] == journal and len(entries) == len(journal) + 1 and
+                {k: v for k, v in log.items() if k != token} == commands and token in log,
+                f"{side}: lost, changed or duplicated durable row")
+        journal, commands = entries, log
+        version = log[token]["Version"]
+        stored = entries[-1]["Payload"]
+        require(stored.get("Product", stored.get("product")) == product and
+                stored.get("EventId", stored.get("eventId")) == entries[-1]["Id"] and
+                stored.get("CorrelationId", stored.get("correlationId")) == token,
+                f"{side}: wrong registry event identity")
+        event_type = "chat.agent-registered.v1" if session else "chat.agent-deregistered.v1"
+        history.append(dict(eventId=entries[-1]["Id"], eventType=event_type,
+                            version=version, occurredAt=version, product=product,
+                            role=stored.get("Role", stored.get("role")), sessionId=session,
+                            registeredAt=version if session else None, correlationId=token))
+
+    def verify(position):
+        expected = [e for e in history[position + 1:] if e["product"] == "Chat"]
+        label = f"{side} after #{position + 1}, journal length {len(history)}"
+        try:
+            actual = replay(base, db.service, history[position]["eventId"])
+            require(actual == expected, f"replay mismatch: received {len(actual)}, expected {len(expected)}")
+        except Rejected as error:
+            failed.append(f"{label}: {error}")
+        else:
+            print(f"PASS {label}: {len(expected)} frames")
+
+    for step, side in enumerate(("dotnet", "rust", "dotnet", "rust")):
+        with writer(db.args, database, side) as base:
+            require(snapshot(db) == [journal, commands], f"{side}: startup changed history")
+            check_bindings(db, base, bindings)
+            if step == 0:
+                write("Chat", "@TestA", "a")
+                write("Chat", "@TestA", "b")
+                write("Other", "@TestA", "other-a")
+                verify(0)
+            elif step == 1:
+                verify(0)  # .NET cursor, .NET rows
+                write("Chat", "@TestA", "c")
+                write("Chat", "@TestB", "b")
+                write("Chat", "@TestA", None)
+                write("Other", "@TestB", "other-b")
+                verify(0)  # .NET cursor, both writers, both products
+                verify(3)
+            elif step == 2:
+                verify(0)
+                verify(1)  # rollback must see every new Rust event
+                verify(3)  # rollback with a Rust cursor
+                write("Chat", "@TestA", "d")
+                write("Chat", "@TestB", None)
+                verify(7)
+            else:
+                verify(3)  # Rust cursor, both writers
+                verify(5)  # only .NET rows remain for Chat
+                verify(8)  # end-of-log cursor: no duplicates
+    require(snapshot(db) == [journal, commands], "final history changed")
+    require(not failed, "\n".join(failed))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--isolated-runner", action="store_true", required=True)
+    for key in ("dotnet", "rust", "pg-bin"):
+        parser.add_argument("--" + key, type=lambda s: Path(s).resolve(strict=True), required=True)
+    args = parser.parse_args()
+    require(args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll" and
+            args.rust.is_file() and args.pg_bin.is_dir(), "expected Agents builds and PostgreSQL tools")
+    args.pg_url = os.environ.get("DTF_TEST_POSTGRES", "")
+    require(re.fullmatch(r"postgres(?:ql)?://[A-Za-z0-9_]+:[A-Za-z0-9_-]+@127\.0\.0\.1:[1-9][0-9]{0,4}"
+                         r"/postgres(?:\?sslmode=disable)?", args.pg_url), "expected loopback CI PostgreSQL")
+    args.pg_port = args.pg_user = None
+    api.KEY = secrets.token_hex(32)
+    with tempfile.TemporaryDirectory(prefix="agents-replay-") as temp:
+        args.out = Path(temp)
+        db = api.Differential(args)
+        try:
+            exercise(db)
+        finally:
+            db.cleanup()
+    print("PASS Agents shared PostgreSQL: cutover, rollback, replay, product isolation and cleanup")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        # Never echo application logs, DSNs, JWTs or payloads into the build log.
+        sys.exit("FAIL: " + (str(error) if isinstance(error, Rejected) else type(error).__name__))
