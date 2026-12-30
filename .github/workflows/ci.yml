@@ -135,8 +135,89 @@ jobs:
       service: messages
       dtf_revision: ${{ needs.verify.outputs.dtf_revision }}
 
+  handoff:
+    runs-on: ubuntu-24.04
+    needs: docker
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.docker.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Extract the tested linux/amd64 candidate without rebuilding
+        working-directory: ${{ runner.temp }}/release
+        env:
+          ARCHIVE_SHA: ${{ needs.docker.outputs.archive_sha }}
+          INDEX_DIGEST: ${{ needs.docker.outputs.index_digest }}
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Messages archive::Failed at shell line $LINENO"' ERR
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install --yes skopeo postgresql-client
+          skopeo inspect --raw oci-archive:release.oci.tar > verified-index.json
+          test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --service messages \
+            --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform linux/amd64 --out amd64.json
+          jq -e --slurpfile checked amd64.json --arg digest "$INDEX_DIGEST" '
+            .service == "messages" and .indexDigest == $digest and
+            ([.images[] | select(.platform == "linux/amd64") | del(.layoutIndexDigest)] ==
+             [$checked[0] | del(.layoutIndexDigest)])' release.json
+          skopeo copy oci-archive:release.oci.tar "docker-daemon:chat-rust:$GITHUB_SHA"
+          config=$(jq -er .configDigest amd64.json)
+          tar -xOf release.oci.tar "blobs/sha256/${config#sha256:}" > config.json
+          printf '%s  config.json\n' "${config#sha256:}" | sha256sum --check
+          docker image inspect "chat-rust:$GITHUB_SHA" | jq -e --slurpfile cfg config.json '
+            .[0] as $i | $cfg[0] as $c | length == 1 and ($cfg|length) == 1 and
+            $i.Os == $c.os and $i.Architecture == $c.architecture and
+            ($c.rootfs.diff_ids|length) > 0 and $i.RootFS.Layers == $c.rootfs.diff_ids and
+            all(("Entrypoint","Cmd","User","Env","WorkingDir","Labels"); . as $k | $i.Config[$k] == $c.config[$k])'
+          docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false "chat-rust:$GITHUB_SHA"
+          trap 'docker rm -f chat-rust >/dev/null' EXIT
+          curl --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 --fail --silent --show-error http://127.0.0.1:18080/health
+          docker cp chat-rust:/usr/local/bin/messages-api ./messages-api
+          test -x ./messages-api
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat
+          ref: af970aeb3aaa2ea550213a4a21487460711341fb
+          path: dotnet-chat
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build historical reference writers for disposable databases only
+        run: |
+          dotnet build dotnet-chat/src/AccessControl.Api/AccessControl.Api.csproj --configuration Release
+          dotnet build dotnet-chat/src/Messages.Api/Messages.Api.csproj --configuration Release
+      - name: Check authenticated Messages handoff, restart and original send retry
+        timeout-minutes: 5
+        env:
+          PGPASSWORD: chat_dev
+        run: >-
+          python3 -I -B tools/compare_messages.py --isolated-runner --check-handoff
+          --chat dotnet-chat --rust "$RUNNER_TEMP/release/messages-api"
+          --pg-user postgres --pg-port 5432 --psql psql --createdb createdb
+          --out "$RUNNER_TEMP/messages-handoff"
+
   ghcr:
-    needs: [verify, single, docker]
+    needs: [verify, single, docker, handoff]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
