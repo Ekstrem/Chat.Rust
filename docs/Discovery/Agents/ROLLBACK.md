@@ -17,7 +17,11 @@
 
 После переименования сервис называется `agents`, HTTP-маршруты прежние. Перед переключением проверить, что DNS, ссылки на существующие БД и Secret соответствуют [плану переименования](../../service-naming-plan.md). В overlay использовать проверенный AMD64 digest. HTTP слушает 8080, `/hc` и `/health` проверяются перед трафиком. gRPC остаётся opt-in Development pilot и не является production dependency.
 
-Rollback — возврат предыдущего .NET image после drain нового writer. Не выполнять деструктивный EF `Down`. Schema должна оставаться additive/backward-compatible; данные Rust replay-ятся .NET без преобразования.
+Rollback — возврат предыдущего .NET image после drain нового writer. Не выполнять деструктивный EF `Down`. Новые записи `registry_events` используют PascalCase, как и .NET. Не менять существующие `Payload`, `Id` или `Sequence`.
+
+**Граница совместимости:** Rust читает оба формата, но .NET `af970aeb` может пропускать старые строки Rust в camelCase даже при HTTP 200. До переключения проверить на изолированной копии курсоры и весь диапазон, который понадобится потребителям при откате. Если в нём есть такие строки, не считать откат с полным replay подтверждённым. Сверка через `/agents/session-bindings` восстанавливает текущие привязки, не пропущенные события.
+
+В CI [проверка общей БД](../../../tools/check_agents_replay.py) запускает по одному писателю .NET → Rust → .NET → Rust на новой PostgreSQL БД. Проверяются точные кадры до первого heartbeat, фильтрация второго продукта, повторы команд и неизменность старых записей обоих журналов. Отдельный Rust-тест `mixed_registry_replays_both_cursor_formats_and_keeps_camel_case_sse` проверяет и старые строки camelCase.
 
 Если включён `CHAT_CONTRACT_MODE=legacy`, rollback на standalone .NET/Rust split меняет missing deregister с 200/no-op на 400. До вывода таких consumers сохранять legacy mode на всём rollback window; отсутствие события/no-op не требует data reconciliation.
 

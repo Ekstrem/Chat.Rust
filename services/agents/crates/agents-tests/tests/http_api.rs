@@ -753,6 +753,106 @@ async fn registry_stream_live_replay_cursor_heartbeat_and_remove_match_baseline(
 
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn mixed_registry_replays_both_cursor_formats_and_keeps_camel_case_sse() {
+    let (app, pool) = app(AgentsAuth::required(KEY).unwrap()).await;
+    let service = jwt("Chat", "@Messages", "service");
+    let dotnet = |id: Uuid, product: &str, version: i64| {
+        json!({
+            "EventId":id, "EventType":"chat.agent-deregistered.v1", "OccurredAt":version,
+            "Version":version, "Product":product, "Role":"@NET", "SessionId":null,
+            "RegisteredAt":null, "CorrelationId":null
+        })
+    };
+    let legacy = |id: Uuid, product: &str| {
+        json!({
+            "eventId":id, "eventType":"chat.agent-registered.v1", "occurredAt":900,
+            "version":900, "product":product, "role":"@OLD", "sessionId":"legacy",
+            "registeredAt":900, "correlationId":null
+        })
+    };
+    // Neither event IDs nor aggregate versions define registry replay order.
+    let net_cursor = Uuid::from_u128(5);
+    let rust_cursor = Uuid::from_u128(4);
+    let foreign_net = Uuid::from_u128(3);
+    let foreign_rust = Uuid::from_u128(2);
+    let removed = Uuid::from_u128(1);
+    for (id, payload) in [
+        (net_cursor, dotnet(net_cursor, "Chat", 100)),
+        (rust_cursor, legacy(rust_cursor, "Chat")),
+        (foreign_net, dotnet(foreign_net, "XDiary", 110)),
+        (foreign_rust, legacy(foreign_rust, "XDiary")),
+        (removed, dotnet(removed, "Chat", 120)),
+    ] {
+        sqlx::query(
+            r#"INSERT INTO "ReadModel"."registry_events" ("Id", "Payload") VALUES ($1, $2)"#,
+        )
+        .bind(id)
+        .bind(payload)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let expected_removed = json!({
+        "eventId":removed, "eventType":"chat.agent-deregistered.v1", "occurredAt":120,
+        "version":120, "product":"Chat", "role":"@NET", "sessionId":null,
+        "registeredAt":null, "correlationId":null
+    });
+    let replay = stream_response(&app, Some(&service), Some(&net_cursor.to_string())).await;
+    assert_eq!(replay.status(), StatusCode::OK);
+    let mut body = replay.into_body();
+    assert_eq!(
+        frame_payload(&next_frame(&mut body).await).1,
+        legacy(rust_cursor, "Chat")
+    );
+    assert_eq!(
+        frame_payload(&next_frame(&mut body).await).1,
+        expected_removed
+    );
+
+    let token = Uuid::new_v4();
+    let command = register_body(token, "@NEW", "current");
+    assert_eq!(
+        post(&app, "/agents/register", None, command).await.0,
+        StatusCode::OK
+    );
+    let (id, live) = frame_payload(&next_frame(&mut body).await);
+    let stored: Value = sqlx::query_scalar(
+        r#"SELECT "Payload" FROM "ReadModel"."registry_events" WHERE "Id" = $1"#,
+    )
+    .bind(Uuid::parse_str(&id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let version = stored["Version"].as_i64().unwrap();
+    assert_eq!(
+        stored,
+        json!({
+            "EventId":id, "EventType":"chat.agent-registered.v1", "OccurredAt":version,
+            "Version":version, "Product":"Chat", "Role":"@NEW", "SessionId":"current",
+            "RegisteredAt":version, "CorrelationId":token
+        })
+    );
+    assert_eq!(
+        live,
+        json!({
+            "eventId":id, "eventType":"chat.agent-registered.v1", "occurredAt":version,
+            "version":version, "product":"Chat", "role":"@NEW", "sessionId":"current",
+            "registeredAt":version, "correlationId":token
+        })
+    );
+
+    let resumed = stream_response(&app, Some(&service), Some(&rust_cursor.to_string())).await;
+    assert_eq!(resumed.status(), StatusCode::OK);
+    let mut body = resumed.into_body();
+    assert_eq!(
+        frame_payload(&next_frame(&mut body).await).1,
+        expected_removed
+    );
+    assert_eq!(frame_payload(&next_frame(&mut body).await).1, live);
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn cross_product_session_conflict_body_and_release_match_dotnet() {
     let (app, _pool) = app(AgentsAuth::required(KEY).unwrap()).await;
     let service = jwt("Chat", "@Messages", "service");
@@ -893,7 +993,7 @@ async fn full_registry_sequence_preserves_counts_and_distinct_registered_ids() {
 
     let registered = sqlx::query_scalar::<_, Value>(
         r#"SELECT "Payload" FROM "ReadModel"."registry_events"
-           WHERE "Payload"->>'eventType' = 'chat.agent-registered.v1' ORDER BY "Sequence""#,
+           WHERE "Payload"->>'EventType' = 'chat.agent-registered.v1' ORDER BY "Sequence""#,
     )
     .fetch_all(&pool)
     .await
@@ -902,14 +1002,14 @@ async fn full_registry_sequence_preserves_counts_and_distinct_registered_ids() {
     assert_eq!(
         registered
             .iter()
-            .map(|row| row["sessionId"].as_str().unwrap())
+            .map(|row| row["SessionId"].as_str().unwrap())
             .collect::<Vec<_>>(),
         ["session-1", "session-2", "session-3"]
     );
-    assert!(registered.iter().all(|row| row["product"] == "Chat"));
+    assert!(registered.iter().all(|row| row["Product"] == "Chat"));
     let mut ids = registered
         .iter()
-        .map(|row| row["eventId"].as_str().unwrap().to_owned())
+        .map(|row| row["EventId"].as_str().unwrap().to_owned())
         .collect::<Vec<_>>();
     ids.sort();
     ids.dedup();

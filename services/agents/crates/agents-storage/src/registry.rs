@@ -3,6 +3,7 @@ use agents_internal_contracts::{deterministic_id, AgentRegistryEvent};
 use dtf_commandrepo_postgres::DomainEventEntry;
 use dtf_readrepo_postgres::map_sqlx_error;
 use dtf_seedworks::{JsonEnvelopeValueObjectSerializer, RepositoryError, SerializationError};
+use serde::{Deserialize, Serialize};
 use sqlx::{types::Json, PgPool};
 use uuid::Uuid;
 
@@ -87,6 +88,41 @@ pub struct RegistryStoredEvent {
     pub event: AgentRegistryEvent,
 }
 
+// Npgsql reads PascalCase on rollback. Keep this mapping local to JSONB:
+// the hub and SSE still use AgentRegistryEvent's camelCase v1 contract.
+// Aliases accept historical Rust rows but reject duplicate spellings.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentRegistryEvent", rename_all = "PascalCase")]
+struct RegistryFields {
+    #[serde(alias = "eventId")]
+    event_id: Uuid,
+    #[serde(alias = "eventType")]
+    event_type: String,
+    #[serde(alias = "occurredAt")]
+    occurred_at: i64,
+    #[serde(alias = "version")]
+    version: i64,
+    #[serde(alias = "product")]
+    product: String,
+    #[serde(alias = "role")]
+    role: String,
+    #[serde(alias = "sessionId")]
+    session_id: Option<String>,
+    #[serde(alias = "registeredAt")]
+    registered_at: Option<i64>,
+    #[serde(alias = "correlationId")]
+    correlation_id: Option<Uuid>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RegistryPayload(#[serde(with = "RegistryFields")] AgentRegistryEvent);
+
+impl From<(i64, Json<RegistryPayload>)> for RegistryStoredEvent {
+    fn from((sequence, Json(RegistryPayload(event))): (i64, Json<RegistryPayload>)) -> Self {
+        Self { sequence, event }
+    }
+}
+
 /// Durable registry journal, idempotent by the deterministic event ID.
 #[derive(Clone)]
 pub struct RegistryEventLog {
@@ -107,9 +143,6 @@ impl RegistryEventLog {
         &self,
         event: &AgentRegistryEvent,
     ) -> Result<RegistryStoredEvent, RepositoryError> {
-        let payload = serde_json::to_value(event).map_err(|error| {
-            RepositoryError::Failure(format!("serialize Agent registry event: {error}"))
-        })?;
         let sequence = sqlx::query_scalar::<_, i64>(
             r#"INSERT INTO "ReadModel"."registry_events" ("Id", "Payload")
                VALUES ($1, $2)
@@ -117,7 +150,7 @@ impl RegistryEventLog {
                RETURNING "Sequence""#,
         )
         .bind(event.event_id)
-        .bind(payload)
+        .bind(Json(RegistryPayload(event.clone())))
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| map_sqlx_error("append Agent registry event", error))?;
@@ -144,10 +177,11 @@ impl RegistryEventLog {
         after: Option<i64>,
         product: &str,
     ) -> Result<Vec<RegistryStoredEvent>, RepositoryError> {
-        let rows = sqlx::query_as::<_, (i64, Json<AgentRegistryEvent>)>(
+        let rows = sqlx::query_as::<_, (i64, Json<RegistryPayload>)>(
             r#"SELECT "Sequence", "Payload"
                FROM "ReadModel"."registry_events"
-               WHERE "Sequence" > $1 AND "Payload"->>'product' = $2
+               WHERE "Sequence" > $1
+                 AND COALESCE("Payload"->>'Product', "Payload"->>'product') = $2
                ORDER BY "Sequence" ASC"#,
         )
         .bind(after.unwrap_or(0))
@@ -155,14 +189,11 @@ impl RegistryEventLog {
         .fetch_all(&self.pool)
         .await
         .map_err(|error| map_sqlx_error("replay Agent registry events", error))?;
-        Ok(rows
-            .into_iter()
-            .map(|(sequence, Json(event))| RegistryStoredEvent { sequence, event })
-            .collect())
+        Ok(rows.into_iter().map(RegistryStoredEvent::from).collect())
     }
 
     pub async fn get(&self, id: Uuid) -> Result<Option<RegistryStoredEvent>, RepositoryError> {
-        let row = sqlx::query_as::<_, (i64, Json<AgentRegistryEvent>)>(
+        let row = sqlx::query_as::<_, (i64, Json<RegistryPayload>)>(
             r#"SELECT "Sequence", "Payload"
                FROM "ReadModel"."registry_events"
                WHERE "Id" = $1"#,
@@ -171,7 +202,7 @@ impl RegistryEventLog {
         .fetch_optional(&self.pool)
         .await
         .map_err(|error| map_sqlx_error("load Agent registry event", error))?;
-        Ok(row.map(|(sequence, Json(event))| RegistryStoredEvent { sequence, event }))
+        Ok(row.map(RegistryStoredEvent::from))
     }
 
     pub async fn count(&self) -> Result<i64, RepositoryError> {
@@ -241,6 +272,32 @@ mod tests {
             values.insert("SessionBinding".to_owned(), Box::new(binding));
         }
         serializer.serialize(&values).unwrap()
+    }
+
+    #[test]
+    fn registry_payload_distinguishes_storage_from_sse_and_rejects_ambiguous_product() {
+        let event =
+            AgentRegistryFactory::from_deregister(&entry("DeregisterSession", "[]".into()), "Chat")
+                .unwrap();
+        let mut stored = serde_json::to_value(RegistryPayload(event.clone())).unwrap();
+        assert_eq!(
+            stored,
+            serde_json::json!({
+                "EventId": event.event_id, "EventType": "chat.agent-deregistered.v1",
+                "OccurredAt": 42, "Version": 42, "Product": "Chat", "Role": "@Subject",
+                "SessionId": null, "RegisteredAt": null, "CorrelationId": event.correlation_id
+            })
+        );
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(wire["product"], "Chat");
+        for value in [stored.clone(), wire] {
+            assert_eq!(
+                serde_json::from_value::<RegistryPayload>(value).unwrap().0,
+                event
+            );
+        }
+        stored["product"] = "XDiary".into();
+        assert!(serde_json::from_value::<RegistryPayload>(stored).is_err());
     }
 
     #[test]

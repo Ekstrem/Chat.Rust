@@ -40,7 +40,11 @@ Command-side таблица с PK `(Product,Role)`, UNIQUE `(SessionId)`, `Regis
 |---|---|
 | `Id uuid` | PK, детерминированный `AgentRegistryEvent.EventId`; SSE `id:` |
 | `Sequence bigint identity` | UNIQUE; только порядок replay, не передаётся как SSE id |
-| `Payload jsonb` | `AgentRegistryEvent`, camelCase в SSE |
+| `Payload jsonb` | Новые записи — PascalCase для Npgsql; в SSE v1 остаётся camelCase |
+
+`RegistryEventLog.get` (включая `Last-Event-ID` и повторный append) и `replay_after` читают и PascalCase .NET, и camelCase прежнего Rust. Курсор задаёт позицию в общем журнале. Из следующих записей SQL выбирает только точное совпадение `COALESCE("Payload"->>'Product', "Payload"->>'product')` с запрошенным продуктом, в порядке `Sequence`. Два написания одного поля в одной записи считаются ошибкой при десериализации.
+
+Отдельное представление JSONB не меняет [SSE v1](04-query-api.md): и live, и replay используют тот же DTO из девяти полей. Конфликт по `Id` возвращает исходную запись без изменения `Payload` и `Sequence` и без повторной публикации. Миграции истории нет; [ограничение при откате](ROLLBACK.md) относится к уже существующим записям старого Rust.
 
 Поддержаны только:
 
