@@ -1,0 +1,267 @@
+name: Native OCI
+
+on:
+  workflow_call:
+    inputs:
+      service: {type: string, required: true}
+      dtf_revision: {type: string, required: true}
+    outputs:
+      artifact: {value: '${{ jobs.readback.outputs.artifact }}'}
+      archive_sha: {value: '${{ jobs.readback.outputs.archive_sha }}'}
+      index_digest: {value: '${{ jobs.readback.outputs.index_digest }}'}
+
+permissions:
+  contents: read
+
+env:
+  SERVICE: ${{ inputs.service }}
+  DTF_REVISION: ${{ inputs.dtf_revision }}
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04, machine: x86_64}
+          - {arch: arm64, runner: ubuntu-24.04-arm, machine: aarch64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: native_smoke
+        options: >-
+          --health-cmd "pg_isready -U postgres -d native_smoke"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate native runner, service and revisions
+        run: |
+          set -euo pipefail
+          [[ "$SERVICE" =~ ^(agents|access-control|board|messages)$ ]]
+          [[ "$DTF_REVISION" =~ ^[a-f0-9]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          test "$(uname -m)" = '${{ matrix.machine }}'
+      - uses: docker/setup-buildx-action@v3
+      - name: Build once with the service Dockerfile, no registry push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/${{ inputs.service }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          push: false
+          # A named OCI export gives BuildKit a subject for the in-toto statement.
+          tags: ghcr.io/ekstrem/agentscommunication/${{ inputs.service }}:sha-${{ github.sha }}
+          provenance: mode=min
+          outputs: type=oci,dest=${{ runner.temp }}/${{ inputs.service }}-${{ matrix.arch }}.oci.tar
+          build-args: |
+            CHAT_RUST_REVISION=${{ github.sha }}
+            DTF_LIBS_REV=${{ inputs.dtf_revision }}
+            DTF_REVISION=${{ inputs.dtf_revision }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            io.digitfactory.libraries.revision=${{ inputs.dtf_revision }}
+            io.digitfactory.chat.service=${{ inputs.service }}
+          cache-from: type=gha,scope=${{ inputs.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service }}-${{ matrix.arch }}
+      - name: Verify the native archive and load its exact layers
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Native OCI::Verification failed at shell line $LINENO for $SERVICE/$ARCH"' ERR
+          archive="$RUNNER_TEMP/$SERVICE-$ARCH.oci.tar"
+          receipt="$RUNNER_TEMP/oci-receipt.json"
+          verify=(python3 -I tools/verify_oci_image.py "$archive" --platform "linux/$ARCH" --service "$SERVICE"
+                  --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION")
+          "${verify[@]}" --out "$receipt"
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+          skopeo copy "oci-archive:$archive" "docker-daemon:chat-native:$GITHUB_SHA"
+          docker image inspect "chat-native:$GITHUB_SHA" > "$RUNNER_TEMP/loaded.json"
+          "${verify[@]}" --inspect "$RUNNER_TEMP/loaded.json" --out "$RUNNER_TEMP/checked.json"
+          cmp "$receipt" "$RUNNER_TEMP/checked.json"
+      - name: Start the verified container on a private database and check authorization
+        env:
+          TEST_NETWORK: ${{ job.services.postgres.network }}
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Native smoke::Failed at shell line $LINENO for $SERVICE/$ARCH, HTTP ${code:-not-yet-read}"' ERR
+          test -n "$TEST_NETWORK"
+          CHAT_JWT_SIGNING_KEY=$(openssl rand -hex 32)
+          export CHAT_JWT_SIGNING_KEY
+          jwt=$(python3 -B -c 'import os; from tools import compare_agents as a; a.KEY=os.environ["CHAT_JWT_SIGNING_KEY"]; print(a.token("Chat", "@DO"))')
+          db='postgresql://postgres:chat_dev@postgres:5432/native_smoke?sslmode=disable'
+          args=(-e CHAT_JWT_SIGNING_KEY -e AuthMode=required -e CHAT_ENVIRONMENT=Production)
+          port=8080
+          case "$SERVICE" in
+            agents) port=8091; route='/agents?product=Chat' ;;
+            access-control) route='/access/rights?product=Chat&role=%40DO' ;;
+            messages)
+              route='/messages/recent?limit=1&product=Chat'
+              args+=(-e DEPLOYMENT_PROFILE=BudgetCqrs -e CHAT_ACCESS_CONTROL_TRANSPORT=http
+                     -e CHAT_ACCESS_CONTROL_URL=http://127.0.0.1:1/ -e CHAT_ACCESS_CONTROL_TOKEN=not-used-for-local-read) ;;
+            board)
+              route='/api/boards/Chat/my-actions'
+              src="$RUNNER_TEMP/cards"
+              git init -q -b main "$src"
+              mkdir "$src/cards"
+              printf '# DO-001 — Native smoke\n**Статус:** В работе\n**Исполнитель:** @DO\n' > "$src/cards/DO-001.md"
+              git -C "$src" add cards/DO-001.md
+              git -C "$src" -c user.name=Smoke -c user.email=smoke@example.invalid commit -qm fixture
+              args+=(--mount "type=bind,src=$src,dst=/cards,readonly" -e CHAT_BOARD_POSTGRES_URL="$db"
+                     -e CHAT_BIND_ADDR=0.0.0.0:8080 -e Board__EnablePoller=true -e Board__PollSeconds=1
+                     -e Board__Projects__Chat__RepositoryPath=/cards -e Board__Projects__Chat__Branch=main
+                     -e Board__Projects__Chat__RulesEpoch=1 -e Board__Projects__Chat__KnownRoles__0=@DO
+                     -e Board__Projects__Chat__KnownRoles__1=@LM -e Board__Projects__Chat__CardPaths__0=cards/DO-001.md) ;;
+          esac
+          if [[ "$SERVICE" != board ]]; then args+=(-e CHAT_POSTGRES_URL="$db" -e CHAT_READ_POSTGRES_URL="$db"); fi
+          docker run -d --name native --network "$TEST_NETWORK" -p "127.0.0.1:18080:$port" \
+            -e PORT="$port" "${args[@]}" "chat-native:$GITHUB_SHA"
+          trap 'docker rm -f native >/dev/null' EXIT
+          base=http://127.0.0.1:18080
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 "$base/health" -o /dev/null
+          test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$base$route")" = 401
+          code=$(curl -sS -o "$RUNNER_TEMP/response" -w '%{http_code}' --max-time 5 --retry 8 --retry-delay 1 \
+            -H "Authorization: Bearer $jwt" "$base$route")
+          echo "native $SERVICE $ARCH: healthy, anonymous 401, authenticated $code"
+          case "$SERVICE" in
+            agents) test "$code" = 200; jq -e '. == []' "$RUNNER_TEMP/response" ;;
+            access-control)
+              test "$code" = 404  # no grant for a fresh subject
+              jq -e '.status == 404 and .title == "Not Found"' "$RUNNER_TEMP/response" ;;
+            messages) test "$code" = 200; jq -e '.messages == []' "$RUNNER_TEMP/response" ;;
+            board)
+              test "$code" = 200
+              jq -e --arg sha "$(git -C "$src" rev-parse HEAD)" '.snapshot.commitSha == $sha and .snapshot.generation == 1 and .total == 1 and [.items[].cardId] == ["DO-001"]' "$RUNNER_TEMP/response"
+              curl -fsS --max-time 5 "$base/health/deep" | jq -e '.checks.git_Chat.status == "ok"' ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.service }}-${{ matrix.arch }}-oci
+          path: |
+            ${{ runner.temp }}/${{ inputs.service }}-${{ matrix.arch }}.oci.tar
+            ${{ runner.temp }}/oci-receipt.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  pair:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.transfer.outputs.archive_sha }}
+      index_digest: ${{ steps.transfer.outputs.index_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.service }}-amd64-oci
+          path: amd64
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.service }}-arm64-oci
+          path: arm64
+      - name: Reject wrong architecture and revision, then bind both native receipts
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=OCI pair::Pairing failed at shell line $LINENO for $SERVICE"' ERR
+          amd="amd64/$SERVICE-amd64.oci.tar"
+          arm="arm64/$SERVICE-arm64.oci.tar"
+          verify=(python3 -I tools/verify_oci_image.py "$amd" --service "$SERVICE" --dtf-revision "$DTF_REVISION")
+          if ! "${verify[@]}" --revision "$GITHUB_SHA" --arm64 "$arm" --release release.oci.tar --out release.json 2> verify.log; then
+            echo "::error title=OCI pair::$(tr -cd '[:alnum:] .:/_-' < verify.log | cut -c1-400)"
+            exit 1
+          fi
+          jq -e --slurpfile a amd64/oci-receipt.json --slurpfile b arm64/oci-receipt.json '.images == ($a + $b)' release.json
+          if "${verify[@]}" --revision "$GITHUB_SHA" --arm64 "$amd" --release bad.tar --out bad.json 2> bad.log; then exit 1; fi
+          grep -F 'expected exactly one linux/arm64 image' bad.log
+          if "${verify[@]}" --revision wrong --arm64 "$arm" --release bad.tar --out bad.json 2> bad.log; then exit 1; fi
+          grep -F 'Chat.Rust revision mismatch' bad.log
+          test ! -e bad.tar
+          test ! -e bad.json
+      - name: Rehearse a digest-preserving transfer with no registry writes
+        id: transfer
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=OCI transfer::Transfer failed at shell line $LINENO for $SERVICE"' ERR
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+          test "$(id -u)" != 0
+          if ! skopeo inspect --raw oci-archive:release.oci.tar > index.json 2> inspect.log; then
+            echo "::error title=OCI reader::$(tr -cd '[:alnum:] .:/_-' < inspect.log | cut -c1-400)"
+            exit 1
+          fi
+          index_digest=$(jq -er .indexDigest release.json)
+          test "sha256:$(sha256sum index.json | cut -d' ' -f1)" = "$index_digest"
+          skopeo copy --all --preserve-digests oci-archive:release.oci.tar oci:rehearsal:release
+          skopeo inspect --raw oci:rehearsal:release | cmp - index.json
+          for arch in amd64 arm64; do
+            wanted=$(jq -er .manifestDigest "$arch/oci-receipt.json")
+            jq -e --arg a "$arch" --arg d "$wanted" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a) | .digest] == [$d]' index.json
+            printf '%s  %s\n' "${wanted#sha256:}" "rehearsal/blobs/sha256/${wanted#sha256:}" | sha256sum --check
+          done
+          echo "archive_sha=$(sha256sum release.oci.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "index_digest=$index_digest" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.service }}-release-oci
+          path: |
+            release.oci.tar
+            release.json
+            index.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # A same-second lookup in the uploading job can miss the artifact. Require a
+  # fresh runner to find exactly that ID and verify it before exposing outputs.
+  readback:
+    needs: pair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ARTIFACT: ${{ needs.pair.outputs.artifact }}
+      ARCHIVE_SHA: ${{ needs.pair.outputs.archive_sha }}
+      INDEX_DIGEST: ${{ needs.pair.outputs.index_digest }}
+    outputs:
+      artifact: ${{ steps.verified.outputs.artifact }}
+      archive_sha: ${{ steps.verified.outputs.archive_sha }}
+      index_digest: ${{ steps.verified.outputs.index_digest }}
+    steps:
+      - name: Require immutable artifact coordinates
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT" =~ ^[0-9]+$ && "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+      - name: Fetch by immutable artifact ID from the completed job
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.pair.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/readback
+      - name: Check release bytes and report the two native digests
+        id: verified
+        working-directory: ${{ runner.temp }}/readback
+        run: |
+          set -euo pipefail
+          printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          skopeo inspect --raw oci-archive:release.oci.tar | cmp - index.json
+          test "sha256:$(sha256sum index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          jq -e --arg service "$SERVICE" --arg sha "$GITHUB_SHA" --arg index "$INDEX_DIGEST" --slurpfile ref index.json '
+            .service == $service and .indexDigest == $index and
+            ([.images[].platform] == ["linux/amd64", "linux/arm64"]) and
+            all(.images[]; .chatRustRevision == $sha) and
+            ([.images[].manifestDigest] == [$ref[0].manifests[] | select(.platform.os == "linux") | .digest])' release.json
+          printf 'artifact=%s\narchive_sha=%s\nindex_digest=%s\n' "$ARTIFACT" "$ARCHIVE_SHA" "$INDEX_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Verified OCI archive::$SERVICE $GITHUB_SHA artifact=$ARTIFACT index=$INDEX_DIGEST amd64=$(jq -er '.images[0].manifestDigest' release.json) arm64=$(jq -er '.images[1].manifestDigest' release.json)"
