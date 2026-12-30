@@ -31,12 +31,9 @@ CRATES.update({old.replace("-", "_"): new.replace("-", "_") for old, new in CRAT
 
 def replacements(path: str) -> dict[str, str]:
     if path.endswith("/exinfra.yaml"):
-        # Never suggest changing a database role or Secret derived from the old name.
-        rules = {"http://chat-accesscontrol:8092/": "http://access-control:8092/"}
-        for old, new in SERVICES.items():
-            rules[f"name: {old}"] = f"name: {new}"
-            rules[f"service: {old}, job: chat"] = f"service: {new}, job: agents-communication"
-        return rules
+        # Platform owns the atomic resource name, DNS, database and Secret cutover.
+        return {f"service: {old}, job: chat": f"service: {new}, job: agents-communication"
+                for old, new in SERVICES.items()}
     rules = CRATES.copy()
     if path.endswith("/implementation-status.md"):
         return rules  # historical CI receipts
@@ -84,6 +81,7 @@ def report(root: Path) -> str:
     out = ["# Dry-run: Rust service names", "",
            "Identifier candidates only. No source files were changed by this scan.",
            "Historical receipts, legacy comparisons and local deployment image tags are outside the automatic rules.",
+           "Only service/job labels change in ExInfra. Resource names, DNS and storage bindings stay with the platform.",
            "", "| Before | After | Occurrences |", "|---|---|---:|"]
     for (old, new), count in sorted(totals.items()):
         out.append(f"| `{old}` | `{new}` | {count} |")

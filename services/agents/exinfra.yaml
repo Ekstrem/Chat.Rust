@@ -1,6 +1,6 @@
 # Chat Agents (Rust) — карточка конвейера ExInfra (ADR-0009): services/agents/exinfra.yaml.
 # HTTP-паритет .NET (routes /agents/*, /notifications/stream SSE), JWT. Порт 8091 (PORT) — прежний edge-порт.
-name: agents
+name: chat-agents
 kind: http
 display: Chat Agents (Rust)
 build: { dockerfile: Dockerfile, context: "../.." }

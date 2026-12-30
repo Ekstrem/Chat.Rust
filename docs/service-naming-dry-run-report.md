@@ -2,38 +2,33 @@
 
 Identifier candidates only. No source files were changed by this scan.
 Historical receipts, legacy comparisons and local deployment image tags are outside the automatic rules.
+Only service/job labels change in ExInfra. Resource names, DNS and storage bindings stay with the platform.
 
 | Before | After | Occurrences |
 |---|---|---:|
-| `chat-access` | `access-control` | 5 |
-| `chat-accesscontrol` | `access-control` | 3 |
-| `chat-agents` | `agents` | 13 |
-| `chat-api` | `messages-api` | 85 |
-| `chat-application` | `messages-application` | 32 |
-| `chat-board` | `board` | 4 |
-| `chat-domain` | `messages-domain` | 55 |
-| `chat-domain-services` | `messages-domain-services` | 45 |
-| `chat-internal-contracts` | `messages-internal-contracts` | 22 |
-| `chat-messages` | `messages` | 10 |
-| `chat-storage` | `messages-storage` | 42 |
-| `chat-tests` | `messages-tests` | 39 |
-| `chat_api` | `messages_api` | 18 |
-| `chat_application` | `messages_application` | 21 |
-| `chat_domain` | `messages_domain` | 38 |
-| `chat_domain_services` | `messages_domain_services` | 11 |
-| `chat_internal_contracts` | `messages_internal_contracts` | 13 |
-| `chat_process_cpu_time_seconds_total` | `messages_process_cpu_time_seconds_total` | 3 |
-| `chat_process_memory_working_set_bytes` | `messages_process_memory_working_set_bytes` | 3 |
+| `chat-access` | `access-control` | 4 |
+| `chat-agents` | `agents` | 10 |
+| `chat-api` | `messages-api` | 62 |
+| `chat-application` | `messages-application` | 25 |
+| `chat-board` | `board` | 1 |
+| `chat-domain` | `messages-domain` | 47 |
+| `chat-domain-services` | `messages-domain-services` | 36 |
+| `chat-internal-contracts` | `messages-internal-contracts` | 17 |
+| `chat-messages` | `messages` | 7 |
+| `chat-storage` | `messages-storage` | 30 |
+| `chat-tests` | `messages-tests` | 28 |
+| `chat_api` | `messages_api` | 17 |
+| `chat_application` | `messages_application` | 20 |
+| `chat_domain` | `messages_domain` | 37 |
+| `chat_domain_services` | `messages_domain_services` | 10 |
+| `chat_internal_contracts` | `messages_internal_contracts` | 12 |
+| `chat_process_cpu_time_seconds_total` | `messages_process_cpu_time_seconds_total` | 2 |
+| `chat_process_memory_working_set_bytes` | `messages_process_memory_working_set_bytes` | 2 |
 | `chat_service_info` | `access_control_service_info` | 1 |
 | `chat_service_info` | `agents_service_info` | 4 |
-| `chat_service_info` | `messages_service_info` | 9 |
-| `chat_sse_events_sent_total` | `messages_sse_events_sent_total` | 6 |
-| `chat_storage` | `messages_storage` | 17 |
-| `http://chat-accesscontrol:8092/` | `http://access-control:8092/` | 1 |
-| `name: chat-accesscontrol` | `name: access-control` | 1 |
-| `name: chat-agents` | `name: agents` | 1 |
-| `name: chat-board` | `name: board` | 1 |
-| `name: chat-messages` | `name: messages` | 1 |
+| `chat_service_info` | `messages_service_info` | 6 |
+| `chat_sse_events_sent_total` | `messages_sse_events_sent_total` | 5 |
+| `chat_storage` | `messages_storage` | 16 |
 | `service: chat-accesscontrol, job: chat` | `service: access-control, job: agents-communication` | 1 |
 | `service: chat-agents, job: chat` | `service: agents, job: agents-communication` | 1 |
 | `service: chat-board, job: chat` | `service: board, job: agents-communication` | 1 |
@@ -49,7 +44,7 @@ Historical receipts, legacy comparisons and local deployment image tags are outs
 - `crates/chat-api` -> `crates/messages-api`
 - `crates/chat-tests` -> `crates/messages-tests`
 
-## Files with candidate replacements (97)
+## Files with candidate replacements (96)
 
 - `.github/workflows/agents.yml`: 211
 - `.github/workflows/board.yml`: 186
@@ -59,7 +54,6 @@ Historical receipts, legacy comparisons and local deployment image tags are outs
 - `DOTNET_TO_RUST_MIGRATION.md`: 14
 - `Dockerfile`: 9, 16, 22
 - `README.md`: 14, 19, 32, 49, 105, 116, 123, 143, 144, 148, 236, 251, 254, 258, 329, 330, 331, 332, 346, 347, 361
-- `baseline.md`: 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 43, 44, 45, 46, 47, 48, 49, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121
 - `crates/chat-api/Cargo.toml`: 2, 13, 14, 15, 16
 - `crates/chat-api/src/budget_cqrs.rs`: 5, 6, 7, 8
 - `crates/chat-api/src/controllers/messages.rs`: 12, 16
@@ -139,12 +133,12 @@ Historical receipts, legacy comparisons and local deployment image tags are outs
 - `services/access-control/crates/access-control-tests/Cargo.toml`: 16, 17
 - `services/access-control/crates/access-control-tests/tests/http_api.rs`: 226
 - `services/access-control/crates/access-control-tests/tests/legacy_authorization_parity.rs`: 16, 17
-- `services/access-control/exinfra.yaml`: 4, 26
+- `services/access-control/exinfra.yaml`: 26
 - `services/agents/crates/agents-api/src/metrics.rs`: 32, 34, 35
 - `services/agents/crates/agents-tests/tests/http_api.rs`: 471, 476, 477
-- `services/agents/exinfra.yaml`: 3, 24
-- `services/board/exinfra.yaml`: 4, 23
+- `services/agents/exinfra.yaml`: 24
+- `services/board/exinfra.yaml`: 23
 - `services/messages/Dockerfile`: 13, 20, 26
-- `services/messages/exinfra.yaml`: 5, 30, 32
+- `services/messages/exinfra.yaml`: 32
 - `tools/check_grpc_failclosed.py`: 36
 - `tools/run_cqrs_fixture.py`: 60, 195, 196

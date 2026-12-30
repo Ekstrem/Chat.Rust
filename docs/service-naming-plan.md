@@ -1,6 +1,6 @@
 # План: имена микросервисов и namespaces в Chat.Rust
 
-Статус: **имена согласованы с @DO, переименование в main с `761c2c5`** · дата 2026‑12‑30 · автор: @MRD (Rust)
+Статус: **имена Rust и метрики согласованы с @DO; переключение имён ресурсов и DNS — отдельный этап платформы** · дата 2026‑12‑30 · автор: @MRD (Rust)
 
 ## 1. Решение по именам
 
@@ -10,7 +10,7 @@
 | Репозиторий, продукт ExInfra и пространства имён Kubernetes | `Chat.Rust`, `chat`, `chat-*` — без изменений |
 | Общий `job` в Prometheus | `agents-communication` |
 | Префикс образов GHCR | `ghcr.io/ekstrem/agentscommunication/` |
-| Микросервисы — identity, Prometheus `service_name`, k8s/exinfra `name`, суффикс образа | **messages**, **agents**, **access-control**, **board** |
+| Идентификаторы сервисов, `labels.service`, суффикс образа и целевые имена ресурсов | **messages**, **agents**, **access-control**, **board** |
 
 Правила:
 
@@ -31,9 +31,10 @@
 | Прочие family чат‑канала (`chat_sse_events_sent_total`, `chat_process_cpu_time_seconds_total`) | префикс `chat_` | префикс `messages_` |
 | Фильтры лога | `chat_api=info` (`crates/chat-api/src/main.rs`, `tools/run_cqrs_fixture.py`) | `messages_api=info` |
 | `#[bounded_context = "chat_domain::Chat"]` (internal-contracts) | `chat_domain` | `messages_domain` |
-| `exinfra.yaml` ×4: `name:` и `labels` | `name: chat-messages` / `chat-agents` / `chat-accesscontrol` / `chat-board`; `labels: { service: chat-*, job: chat }` | `name: messages` / `agents` / `access-control` / `board`; `labels: { service: <имя>, job: agents-communication }` |
+| `exinfra.yaml` ×4: `labels` | `labels: { service: chat-*, job: chat }` | `labels: { service: <имя>, job: agents-communication }` |
+| `exinfra.yaml` ×4: `name` | `chat-messages` / `chat-agents` / `chat-accesscontrol` / `chat-board` | **Без изменений в Rust-релизе.** Платформа переключает `name` вместе с фиксацией прежних БД и Secret (§5). |
 | `exinfra.yaml` ×4: БД и Secret (`db.connections` — `role:`/`database`, `secret: chat-connections`) | `chat-messages`, `chat-messages-read`, `chat-agents(-read)`, `chat-accesscontrol(-read)`, `chat-board`; `chat-connections` | **без изменений** — переименование БД‑ролей/баз и Secret требует переноса данных; @DO после merge фиксирует старые `db.role`/`database` и `chat-connections` явно |
-| `Services__AccessControl` в `services/messages/exinfra.yaml` (и prod overlay — @DO) | `http://chat-accesscontrol:8092/` | `http://access-control:8092/` — DNS‑имя сервиса следует за новым `name:` |
+| `Services__AccessControl` в `services/messages/exinfra.yaml` и prod overlay | `http://chat-accesscontrol:8092/` | **Без изменений до переключения DNS.** Затем @DO одновременно ставит `http://access-control:8092/` в обоих местах. |
 | Образы GHCR (4 workflow, job `ghcr`) | `ghcr.io/ekstrem/agentscommunication/{messages,access-control,agents,board}:sha-<7>` (main 90875d8, PR #6) | **без изменений** — пути уже работают, все 4 main‑CI success, digest'ы получены |
 | Тесты, ссылающиеся на строки identity | `metrics_parity`, `budget_cqrs`, `auth_parity`, agents `http_api` | обновляются на новые значения |
 | `README.md`, `DOTNET_TO_RUST_MIGRATION.md`, `docs/*` (упоминания `chat-api`/`chat-messages` как имен сервиса) | старые имена | новые имена |
@@ -64,7 +65,7 @@
 |---|---|---|
 | 1 | Скрипт переименования и dry‑run отчёт: diff содержит только идентификаторы, 0 изменений в логике | 0,5 д |
 | 2 | Крейты `chat-*` → `messages-*`: 7 каталогов, пути/`use`, `Cargo.lock`, cross‑deps, identity‑строки, тесты | 1 д |
-| 3 | Платформа: `exinfra.yaml` ×4 (`name`, `labels`, `Services__AccessControl`; БД‑роли и `chat-connections` без изменений), `services/messages/Dockerfile`, документация. GHCR‑имена в workflow не меняются | 0,5 д |
+| 3 | `labels` в четырёх `exinfra.yaml`, `services/messages/Dockerfile` и документация. Имена пакетов GHCR и привязки инфраструктуры не меняются | 0,5 д |
 | 4 | Gates: `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build`, `cargo test` в 4 workspace; PostgreSQL‑suite в CI | 0,5 д |
 | **Итого** | | **2–2,5 чел‑дня** |
 
@@ -76,7 +77,7 @@
 
 1. Rust: имена, метрики, сборка и выпуск образов в существующие пакеты GHCR. Домен и внешние контракты не меняются.
 2. Платформа (@DO): до доставки закрепить прежние `db.role`/`database` и Secret, проверить сгенерированные имена (например, `chat-test-chat-messages` и `chat-messages-db`, а не `chat-test-messages` и `messages-db`). Сохранение ссылок в исходных карточках само по себе этого не гарантирует.
-3. Платформа: обновить `Services__AccessControl` в prod overlay на `http://access-control:8092/`, проверить DNS и маршруты, перевести дашборды и алерты. Выпуск образов не означает выкладку.
+3. Платформа: проверить, не созданы ли дубликаты карточек по промежуточным ревизиям `761c2c5` и `49d2a64`. Переключать имена ресурсов, DNS, `Services__AccessControl` и маршруты согласованно; обновить дашборды и алерты. Выпуск образов не означает выкладку.
 
 ## 6. Решение по меткам
 
