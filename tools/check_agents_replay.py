@@ -4,13 +4,14 @@
 Run only on an isolated runner: the Rust binary listens on all interfaces. No live
 service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
---check-restart checks lagging projections and live recovery after rejected writes.
+--check-restart checks lagging projections, rejected writes and drain after disconnect.
 --check-registry-failure checks live bindings on notification and reservation failures.
 --check-history checks cold starts against intact and inconsistent disposable histories.
 """
 
 import argparse
 from contextlib import contextmanager, nullcontext
+import http.client
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -40,8 +42,28 @@ def require(condition, reason):
         raise Rejected(reason)
 
 
+class Occupied(Rejected):
+    pass
+
+
+def require_idle(db, database, timeout=0):
+    # A snapshot of our disposable DB, NOT a fence against future connections.
+    # Only this harness starts writers, serially, and waits for each child to exit.
+    require_fixture(db, database)
+    deadline = time.monotonic() + timeout
+    while db.psql('shared', '''SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_stat_activity
+        WHERE datname=current_database() AND pid<>pg_backend_pid())
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_prepared_xacts WHERE database=current_database())''') != 't':
+        if not timeout:
+            raise Occupied('fixture still has a connection or prepared transaction')
+        require(time.monotonic() < deadline, 'fixture not idle after writer shutdown')
+        time.sleep(0.05)
+
+
 @contextmanager
-def writer(args, database, side):
+def writer(db, database, side):
+    require_idle(db, database)
+    args = db.args
     # This Differential owns only its process. The outer one owns the database.
     instance = api.Differential(args)
     port, = api.allocate_listeners(1)
@@ -66,6 +88,7 @@ def writer(args, database, side):
         yield base
     finally:
         instance.cleanup()
+        require_idle(db, database, timeout=5)
 
 
 def replay(base, service, cursor):
@@ -173,7 +196,7 @@ def exercise(db):
             print(f"PASS {label}: {len(expected)} frames")
 
     for step, side in enumerate(("dotnet", "rust", "dotnet", "rust")):
-        with writer(db.args, database, side) as base:
+        with writer(db, database, side) as base:
             require(snapshot(db) == [journal, commands], f"{side}: startup changed history")
             check_bindings(db, base, bindings)
             if step == 0:
@@ -291,7 +314,7 @@ def exercise_restart(db):
         require(status == 200 and reply["success"] is True, f"restart {action} HTTP {status}")
 
     changes = [(role, final.get(role), str(uuid.uuid4())) for role in ("@TestA", "@TestB", "@TestC")]
-    with writer(db.args, database, "rust") as base:
+    with writer(db, database, "rust") as base:
         for role, session in prior.items():
             submit(base, role, session, str(uuid.uuid4()))
         check_bindings(db, base, {"Chat": prior})
@@ -316,7 +339,7 @@ def exercise_restart(db):
             restore_early_projection(db, database)
         require(projection(db) == (before if interrupted else after) and durable(db) == saved,
                 "incorrect pre-restart fixture")
-        with writer(db.args, database, "rust") as base:
+        with writer(db, database, "rust") as base:
             ready_bindings(db, base, expected, previous)
             require(wait_projection(db, projected) == after and durable(db) == saved,
                     "restart diverged from committed state")
@@ -381,7 +404,7 @@ def exercise_projection_failure(db):
                 'projection failure or retry lost or duplicated a durable event')
         return events
 
-    with writer(db.args, database, 'rust') as base:
+    with writer(db, database, 'rust') as base:
         submit('@Control', 'control')
         check_bindings(db, base, {'Chat': {'@Control': 'control'}})
         events = interrupted([('@First', 'original'), ('@Second', 'second')])
@@ -402,7 +425,7 @@ def exercise_projection_failure(db):
         former = status == 200 and isinstance(row, dict) and row.get('sessionId') == 'control'
         require(former or status in (404, 503), 'unexpected legacy session response during projection outage')
     model['@Control'] = ('Unbound', None)
-    with writer(db.args, database, 'rust') as base:
+    with writer(db, database, 'rust') as base:
         ready_bindings(db, base, {('Chat', '@First', 'replacement')}, {('Chat', '@Control', 'control')})
         require(api.http_result(base, 'GET', '/agents/current-session' + query, db.service)[0] == 404,
                 'former session after restart')
@@ -416,35 +439,113 @@ def exercise_projection_failure(db):
 
 
 @contextmanager
-def hold_projection(db, database):
-    # Keep the one old row readable, but block its asynchronous replacement. No
-    # service-specific advisory lock or fixed sleep is needed to reproduce the lag.
+def hold_write(db, database, *, registry=False):
+    # Both locks allow reads. Block either a notification insert or the asynchronous
+    # replacement of an existing projection, without changing application data.
     require_fixture(db, database)
+    lock = (b'LOCK TABLE "ReadModel"."registry_events" IN SHARE MODE;' if registry else
+            b'SELECT 1 FROM "ReadModel"."agents" FOR UPDATE;')
     cmd = db.pg_command("psql", database, ("-XqAt", "-w", "-v", "ON_ERROR_STOP=1"))
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                           stderr=subprocess.DEVNULL, env=db.pg_env) as client:
         try:
             client.stdin.write(b'''BEGIN;
                 SET LOCAL lock_timeout = '3s'; SET LOCAL idle_in_transaction_session_timeout = '60s';
-                SELECT 1 FROM "ReadModel"."agents" FOR UPDATE;
-                SET LOCAL application_name = 'fixture_projection_held';
+                ''' + lock + b'''
+                SET LOCAL application_name = 'fixture_write_held';
             ''')
             client.stdin.flush()
             deadline = time.monotonic() + 8
             while db.psql("shared", """SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
-                    AND application_name='fixture_projection_held' AND state='idle in transaction'""") != "1":
-                require(client.poll() is None and time.monotonic() < deadline, "projection lock failed")
+                    AND application_name='fixture_write_held' AND state='idle in transaction'""") != "1":
+                require(client.poll() is None and time.monotonic() < deadline, "fixture lock failed")
                 time.sleep(0.05)
             yield
-            require(client.poll() is None, "projection lock expired")
+            require(client.poll() is None, "fixture lock expired")
         finally:
             # EOF closes the transaction even if a test assertion failed.
             client.stdin.close()
             try:
-                require(client.wait(timeout=5) == 0, "projection lock client failed")
+                require(client.wait(timeout=5) == 0, "fixture lock client failed")
             except subprocess.TimeoutExpired:
                 client.kill()
                 raise
+
+
+def exercise_drain(db):
+    database = 'agents_replay_' + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases['shared'] = database
+    role, session = '@TestA', 'old-a'
+    actor = api.token('Chat', role)
+    token = str(uuid.uuid4())
+    release = dict(product='Chat', role=role, correlationToken=token)
+    register = dict(release, sessionId=session, correlationToken=str(uuid.uuid4()))
+    previous = {('Chat', role, session)}
+
+    with writer(db, database, 'rust') as base:
+        status, reply = api.http_result(base, 'POST', '/agents/register', actor, register)
+        require(status == 200 and reply['success'] is True, 'drain registration failed')
+        check_bindings(db, base, {'Chat': {role: session}})
+        (events, commands), reserved = durable(db)
+        require(len(events) == 1 and set(commands) == {register['correlationToken']} and reserved,
+                'drain registration not durable')
+        cursor = events[0]['Id']
+        with hold_write(db, database, registry=True):
+            client = http.client.HTTPConnection('127.0.0.1', urllib.parse.urlsplit(base).port, timeout=10)
+            try:
+                client.request('POST', '/agents/deregister', json.dumps(release).encode(),
+                               {'Authorization': 'Bearer ' + actor, 'Content-Type': 'application/json'})
+                deadline = time.monotonic() + 8
+                while db.psql('shared', '''SELECT EXISTS (SELECT FROM pg_catalog.pg_locks
+                        WHERE database=(SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())
+                        AND relation='"ReadModel"."registry_events"'::regclass
+                        AND mode='RowExclusiveLock' AND NOT granted)''') != 't':
+                    require(time.monotonic() < deadline, 'release did not block on notification insert')
+                    time.sleep(0.05)
+                (pending, log), held = durable(db)
+                require(pending == events and held == reserved and
+                        {k: v for k, v in log.items() if k != token} == commands and
+                        log.get(token, {}).get('CommandName') == 'DeregisterSession' and
+                        log[token]['Id'] == reply['agentId'], 'missing durable release before disconnect')
+            finally:
+                client.close()  # No response consumed; the notification is still blocked.
+            require(api.http_result(base, 'GET', '/health')[0] == 200, 'liveness failed during drain')
+            require(api.http_result(base, 'GET', '/agents/session-bindings?product=Chat', db.service) == (503, None),
+                    'bindings not closed during disconnected release')
+
+        # No retry or restart may help the disconnected request finish.
+        rows = wait_projection(db, {role: ('Unbound', None)})
+        ready_bindings(db, base, set(), previous)
+        saved = durable(db)
+        (journal, final), reserved = saved
+        require(final == log and not reserved and journal[:-1] == events and
+                journal[-1]['Payload']['CorrelationId'] == token and rows[0]['Version'] == log[token]['Version'],
+                'release did not drain before shutdown')
+        frames = replay(base, db.service, cursor)
+        version = log[token]['Version']
+        require(frames == [dict(eventId=journal[-1]['Id'], eventType='chat.agent-deregistered.v1',
+                                occurredAt=version, version=version, product='Chat', role=role,
+                                sessionId=None, registeredAt=None, correlationId=token)], 'wrong drained event')
+
+    # With the first writer stopped, even a leftover test connection must prevent start.
+    with hold_write(db, database):
+        try:
+            with writer(db, database, 'rust'):
+                raise Rejected('started on an occupied database')
+        except Occupied:
+            pass
+    require((projection(db), durable(db)) == (rows, saved), 'shutdown changed drained data')
+    with writer(db, database, 'rust') as base:
+        ready_bindings(db, base, set(), previous)
+        status, retry = api.http_result(base, 'POST', '/agents/deregister', actor, release)
+        require(status == 200 and retry['success'] is True and retry['agentId'] == reply['agentId'],
+                'release retry failed')
+        check_bindings(db, base, {'Chat': {}})
+        require(replay(base, db.service, cursor) == frames and not replay(base, db.service, journal[-1]['Id']),
+                'restart or retry changed drained replay')
+    require((projection(db), durable(db)) == (rows, saved) and
+            db.psql('shared', 'SELECT count(*) FROM "Commands"."DomainEvents"') == '2', 'drained rows changed')
 
 
 def exercise_registry_failure(db, fault):
@@ -467,7 +568,7 @@ def exercise_registry_failure(db, fault):
     def bindings():
         return api.http_result(base, "GET", "/agents/session-bindings?product=Chat", db.service)
 
-    with writer(db.args, database, "rust") as base:
+    with writer(db, database, "rust") as base:
         status, reply = api.http_result(base, "POST", "/agents/register", actor, register)
         require(status == 200 and reply["success"] is True, "initial register failed")
         check_bindings(db, base, {"Chat": {role: session}})
@@ -487,7 +588,7 @@ def exercise_registry_failure(db, fault):
             CREATE TRIGGER fixture_refusal BEFORE {operation} ON "ReadModel"."{table}"
                 FOR EACH ROW EXECUTE FUNCTION public.fixture_reject();
             COMMIT;''')
-        with hold_projection(db, database) if fault == "reservation" else nullcontext():
+        with hold_write(db, database) if fault == "reservation" else nullcontext():
             first = deregister()
             samples = [bindings()]
             require(db.psql("shared", "SELECT is_called FROM public.fixture_attempt") == "t",
@@ -541,7 +642,7 @@ def exercise_history(db, case):
     require_fixture(db, database)
     writes = [('A', 'a'), ('B', 'b'), ('C', 'c'), ('D', 'd'), ('A', 'new-a'), ('B', None), ('E', 'e')]
     current, tokens = {}, []
-    with writer(db.args, database, db.args.check_history) as base:
+    with writer(db, database, db.args.check_history) as base:
         for suffix, session in writes:
             role = '@Fixture' + suffix
             tokens.append(str(uuid.uuid4()))
@@ -584,13 +685,13 @@ def exercise_history(db, case):
             before[1][0][1] == commands and before[1][1] == saved[1], 'fault injection did not match case')
     for _ in range(2):
         if case in ('missing', 'empty'):
-            with writer(db.args, database, 'rust') as base:
+            with writer(db, database, 'rust') as base:
                 ready_bindings(db, base, {('Chat', r, s) for r, s in current.items()}, set())
                 require(replay(base, db.service, cursor) == frames, 'changed replay after projection recovery')
             require((projection(db), durable(db)) == (rows, saved), 'recovered data differ from seed')
         else:
             try:
-                with writer(db.args, database, 'rust'):
+                with writer(db, database, 'rust'):
                     raise Rejected('inconsistent fixture became ready')
             except RuntimeError as error:
                 require(str(error) == 'rust exited early with code 1' and
@@ -627,7 +728,7 @@ def main():
         if args.check_history:
             cases = ('missing', 'empty', 'gap', 'root', 'combined', 'empty-gap')
         elif args.check_restart:
-            cases = (None, 'projection')
+            cases = (None, 'projection', 'drain')
         for fault in cases:
             db = api.Differential(args)
             try:
@@ -635,6 +736,8 @@ def main():
                     exercise_history(db, fault)
                 elif fault == 'projection':
                     exercise_projection_failure(db)
+                elif fault == 'drain':
+                    exercise_drain(db)
                 elif fault:
                     exercise_registry_failure(db, fault)
                 elif args.check_restart:
@@ -644,6 +747,8 @@ def main():
             except Rejected as error:
                 if args.check_history and os.environ.get('GITHUB_ACTIONS') == 'true':
                     print(f'::error title=Agents history::rejected case={fault}')
+                if fault == 'drain' and os.environ.get('GITHUB_ACTIONS') == 'true':
+                    print(f'::error title=Agents drain::rejected at line {error.__traceback__.tb_next.tb_lineno}')
                 failures.append(str(error))
             finally:
                 db.cleanup()
@@ -654,6 +759,9 @@ def main():
             print('::notice title=Agents history::' + summary)
         print('PASS Agents history: ' + summary)
     elif args.check_restart:
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            print('::notice title=Agents drain::disconnect after commit: health=200, bindings=503, '
+                  'drained before stop, occupied start refused, replay=1, retry duplicates=0')
         print("PASS Rust Agents: restart, bindings, reservations, registry, idempotency and cleanup")
     elif args.check_registry_failure:
         print("PASS Rust Agents: failed notification and reservation release, live bindings, retry and cleanup")
