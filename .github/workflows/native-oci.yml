@@ -189,8 +189,13 @@ jobs:
         run: |
           set -euo pipefail
           trap 'echo "::error title=OCI transfer::Transfer failed at shell line $LINENO for $SERVICE"' ERR
-          sudo apt-get update && sudo apt-get install --yes skopeo
-          skopeo inspect --raw oci-archive:release.oci.tar > index.json
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+          test "$(id -u)" != 0
+          if ! skopeo inspect --raw oci-archive:release.oci.tar > index.json 2> inspect.log; then
+            echo "::error title=OCI reader::$(tr -cd '[:alnum:] .:/_-' < inspect.log | cut -c1-400)"
+            exit 1
+          fi
           index_digest=$(jq -er .indexDigest release.json)
           test "sha256:$(sha256sum index.json | cut -d' ' -f1)" = "$index_digest"
           skopeo copy --all --preserve-digests oci-archive:release.oci.tar oci:rehearsal:release
@@ -213,3 +218,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Fetch by immutable artifact ID before handing off to another job
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/readback
+      - name: Check release bytes and report the two native digests
+        env:
+          ARCHIVE_SHA: ${{ steps.transfer.outputs.archive_sha }}
+          INDEX_DIGEST: ${{ steps.transfer.outputs.index_digest }}
+        working-directory: ${{ runner.temp }}/readback
+        run: |
+          set -euo pipefail
+          printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          skopeo inspect --raw oci-archive:release.oci.tar | cmp - index.json
+          test "sha256:$(sha256sum index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          jq -e --arg service "$SERVICE" --arg sha "$GITHUB_SHA" --arg index "$INDEX_DIGEST" --slurpfile ref index.json '
+            .service == $service and .indexDigest == $index and
+            ([.images[].platform] == ["linux/amd64", "linux/arm64"]) and
+            all(.images[]; .chatRustRevision == $sha) and
+            ([.images[].manifestDigest] == [$ref[0].manifests[] | select(.platform.os == "linux") | .digest])' release.json
+          echo "::notice title=Verified OCI archive::$SERVICE $GITHUB_SHA index=$INDEX_DIGEST amd64=$(jq -er '.images[0].manifestDigest' release.json) arm64=$(jq -er '.images[1].manifestDigest' release.json)"

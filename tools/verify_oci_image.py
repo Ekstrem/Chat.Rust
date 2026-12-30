@@ -102,7 +102,13 @@ class Export:
             require(metadata["layers"], "missing provenance")
             for layer in metadata["layers"]:
                 require(layer["mediaType"] == "application/vnd.in-toto+json", "unexpected attestation layer")
-                self.blob(layer, parse=False)
+                statement = self.blob(layer)
+                require(statement.get("predicateType") in ("https://slsa.dev/provenance/v0.2",
+                                                           "https://slsa.dev/provenance/v1"), "not build provenance")
+                subjects = statement.get("subject")
+                require(isinstance(subjects, list) and subjects and
+                        all(s["digest"].get("sha256") == desc["digest"][7:] for s in subjects),
+                        "wrong attestation subject")
         return entries, {
             "scope": "OCI archive integrity and declared provenance; not registry or runtime evidence",
             "platform": platform,
@@ -128,7 +134,7 @@ def pair(amd, arm, args):
     index = encode({"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests})
     ref = {"mediaType": INDEX, "digest": digest(index), "size": len(index)}
     # Recreate only the index and tar headers, never extract input paths or re-encode layers.
-    with tarfile.open(args.release, "x") as out:
+    with tarfile.open(args.release, "x", format=tarfile.USTAR_FORMAT) as out:
         def add(name, data):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
@@ -136,6 +142,12 @@ def pair(amd, arm, args):
 
         add("oci-layout", encode({"imageLayoutVersion": "1.0.0"}))
         add("index.json", encode({"schemaVersion": 2, "mediaType": INDEX, "manifests": [ref]}))
+        # Rootless OCI readers must not need to create implicit root-owned parents.
+        for directory in ("blobs", "blobs/sha256"):
+            entry = tarfile.TarInfo(directory)
+            entry.type = tarfile.DIRTYPE
+            entry.mode = 0o755
+            out.addfile(entry)
         add("blobs/sha256/" + ref["digest"][7:], index)
         for name in sorted(amd.checked | arm.checked):
             src = amd if name in amd.checked else arm
@@ -160,6 +172,10 @@ def main():
     if args.arm64 or args.release:
         if not (args.arm64 and args.release and args.service and args.platform == "linux/amd64"):
             parser.error("pairing requires an amd64 archive, --arm64, --release and --service")
+    paths = [p for p in (args.archive, args.arm64, args.release) if p is not None]
+    if any(args.out.resolve() == p.resolve() or (args.out.exists() and p.exists() and args.out.samefile(p))
+           for p in paths):
+        parser.error("receipt must not overwrite an archive")
     with tarfile.open(args.archive, "r:*") as archive:
         source = Export(archive)
         if args.arm64:
@@ -174,5 +190,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, TypeError, IndexError, OSError, tarfile.TarError) as error:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, tarfile.TarError) as error:
         raise SystemExit(f"OCI verification failed: {error}") from None
