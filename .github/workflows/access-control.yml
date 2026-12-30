@@ -202,14 +202,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push chat-access-control
+      - name: Build and push chat-accesscontrol
         uses: docker/build-push-action@v6
         with:
           context: .
           file: services/access-control/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/ekstrem/chat-access-control:sha-${{ steps.revision.outputs.sha7 }}
+          tags: ghcr.io/ekstrem/agentscommunication/chat-accesscontrol:sha-${{ steps.revision.outputs.sha7 }}
           build-args: |
             CHAT_RUST_REVISION=${{ github.sha }}
             DTF_REVISION=${{ env.DTF_REVISION }}
