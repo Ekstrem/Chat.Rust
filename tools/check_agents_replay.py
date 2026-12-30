@@ -4,7 +4,7 @@
 Run only on an isolated runner: the Rust binary listens on all interfaces. No live
 service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
---check-restart runs a separate Rust-only recovery check with a lagging projection.
+--check-restart checks lagging projections and live recovery after rejected writes.
 --check-registry-failure checks live bindings on notification and reservation failures.
 --check-history checks cold starts against intact and inconsistent disposable histories.
 """
@@ -328,6 +328,93 @@ def exercise_restart(db):
         print("PASS restart with", "interrupted" if interrupted else "complete", "projection")
 
 
+def exercise_projection_failure(db):
+    # Unlike restoring a stale row, this tests the next delta after the first
+    # projection never committed. The service alone writes all application data.
+    database = 'agents_replay_' + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases['shared'] = database
+    require_fixture(db, database)
+    commands = []
+
+    def post(role, session, token):
+        action = 'register' if session else 'deregister'
+        body = dict(product='Chat', role=role, correlationToken=token)
+        if session:
+            body['sessionId'] = session
+        status, reply = api.http_result(base, 'POST', '/agents/' + action, api.token('Chat', role), body)
+        require(status == 200 and reply['success'] is True, f'projection fixture {action} HTTP {status}')
+
+    def submit(role, session):
+        commands.append((role, session, str(uuid.uuid4())))
+        post(*commands[-1])
+
+    def interrupted(changes):
+        require_fixture(db, database)
+        db.psql('shared', '''BEGIN; SET LOCAL lock_timeout = '2s';
+            CREATE SEQUENCE public.fixture_attempt;
+            CREATE FUNCTION public.fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM nextval('public.fixture_attempt'); RAISE EXCEPTION 'fixture failure'; END; $$;
+            CREATE TRIGGER fixture_refusal BEFORE INSERT OR UPDATE ON "ReadModel"."agents"
+                FOR EACH ROW EXECUTE FUNCTION public.fixture_reject(); COMMIT;''')
+        before = projection(db)
+        for attempt, change in enumerate(changes, 1):
+            submit(*change)
+            deadline = time.monotonic() + 10
+            while int(db.psql('shared', '''SELECT CASE WHEN is_called THEN last_value ELSE 0 END
+                         FROM public.fixture_attempt''')) < attempt:
+                require(time.monotonic() < deadline, 'projection rejection not exercised')
+                time.sleep(0.05)
+        db.psql('shared', '''BEGIN; SET LOCAL lock_timeout = '2s';
+            DROP TRIGGER fixture_refusal ON "ReadModel"."agents";
+            DROP FUNCTION public.fixture_reject(); DROP SEQUENCE public.fixture_attempt; COMMIT;''')
+        require(projection(db) == before, 'failed projection changed a row')
+        require(api.http_result(base, 'GET', '/agents/session-bindings?product=Chat', db.service) == (503, None),
+                'partial or former bindings served after a rejected projection')
+        for command in commands[-len(changes):]:
+            post(*command)
+        require(api.http_result(base, 'GET', '/agents/session-bindings?product=Chat', db.service) == (503, None),
+                'retry certified an incomplete projection')
+        (events, stored), _ = durable(db)
+        require(set(stored) == {token for _, _, token in commands} and
+                [e['Payload']['CorrelationId'] for e in events] == [token for _, _, token in commands],
+                'projection failure or retry lost or duplicated a durable event')
+        return events
+
+    with writer(db.args, database, 'rust') as base:
+        submit('@Control', 'control')
+        check_bindings(db, base, {'Chat': {'@Control': 'control'}})
+        events = interrupted([('@First', 'original'), ('@Second', 'second')])
+        cursor = events[0]['Id']
+        submit('@First', 'replacement')
+        submit('@Second', None)
+        model = {'@Control': ('Bound', 'control'), '@First': ('Bound', 'replacement'), '@Second': ('Unbound', None)}
+        wait_projection(db, model)
+        check_bindings(db, base, {'Chat': {'@Control': 'control', '@First': 'replacement'}})
+        # This time the lost projection is the final command; no later write can help.
+        events = interrupted([('@Control', None)])
+        saved = durable(db)
+        frames = replay(base, db.service, cursor)
+        require([f['eventId'] for f in frames] == [e['Id'] for e in events[1:]], 'live replay changed order')
+        # Legacy lookups are eventually consistent, not a fallback for a closed snapshot.
+        query = '?product=Chat&role=%40Control'
+        status, row = api.http_result(base, 'GET', '/agents/current-session' + query, db.service)
+        former = status == 200 and isinstance(row, dict) and row.get('sessionId') == 'control'
+        require(former or status in (404, 503), 'unexpected legacy session response during projection outage')
+    model['@Control'] = ('Unbound', None)
+    with writer(db.args, database, 'rust') as base:
+        ready_bindings(db, base, {('Chat', '@First', 'replacement')}, {('Chat', '@Control', 'control')})
+        require(api.http_result(base, 'GET', '/agents/current-session' + query, db.service)[0] == 404,
+                'former session after restart')
+        wait_projection(db, model)
+        require(replay(base, db.service, cursor) == frames, 'restart changed replay after failed projection')
+    require(durable(db) == saved, 'restart changed durable rows after failed projection')
+    summary = f'first writes recovered live, final release on restart, 503 during gaps, legacy former={int(former)}'
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        print('::notice title=Agents projection::' + summary)
+    print('PASS Agents projection: ' + summary)
+
+
 @contextmanager
 def hold_projection(db, database):
     # Keep the one old row readable, but block its asynchronous replacement. No
@@ -539,11 +626,15 @@ def main():
         cases = ("registry", "reservation") if args.check_registry_failure else (None,)
         if args.check_history:
             cases = ('missing', 'empty', 'gap', 'root', 'combined', 'empty-gap')
+        elif args.check_restart:
+            cases = (None, 'projection')
         for fault in cases:
             db = api.Differential(args)
             try:
                 if args.check_history:
                     exercise_history(db, fault)
+                elif fault == 'projection':
+                    exercise_projection_failure(db)
                 elif fault:
                     exercise_registry_failure(db, fault)
                 elif args.check_restart:
