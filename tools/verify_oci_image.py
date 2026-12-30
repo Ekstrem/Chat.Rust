@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import re
+import sys
 import tarfile
 
 
@@ -26,6 +27,38 @@ def digest(data):
 
 def platform_of(obj):
     return f"{obj.get('os')}/{obj.get('architecture')}"
+
+
+def check_loaded(path, cfg, layer_count):
+    # Skopeo can convert the manifest to Docker format. Compare the ordered
+    # uncompressed layers and runtime settings, not the daemon's manifest ID.
+    images = json.loads(path.read_bytes())
+    require(isinstance(images, list) and len(images) == 1, "expected one daemon image")
+    image = images[0]
+    layers = cfg["rootfs"]["diff_ids"]
+    require(isinstance(layers, list) and len(layers) == layer_count and
+            all(re.fullmatch(r"sha256:[0-9a-f]{64}", d) for d in layers), "invalid OCI diff IDs")
+    mismatches, defaults = [], []
+    if image.get("Os") != cfg["os"] or image.get("Architecture") != cfg["architecture"]:
+        mismatches.append("platform")
+    if image["RootFS"].get("Layers") != layers:
+        mismatches.append("layers")
+    for key in ("Entrypoint", "Cmd", "User", "Env", "WorkingDir", "Labels"):
+        before, after = cfg["config"].get(key), image["Config"].get(key)
+        if before == after:
+            continue
+        # Docker serializes omitted OCI defaults as empty strings/arrays.
+        if ((key == "WorkingDir" and before in (None, "") and after in (None, "")) or
+                (key == "Cmd" and before in (None, []) and after in (None, []))):
+            defaults.append(key)
+        else:
+            mismatches.append(key)
+    # Never include environment values or arbitrary image content in annotations.
+    if mismatches:
+        print("::error title=Loaded image mismatch::" + ", ".join(mismatches), file=sys.stderr)
+        raise ValueError("different daemon image: " + ", ".join(mismatches))
+    if defaults:
+        print("::notice title=Equivalent empty Docker defaults::" + ", ".join(defaults), file=sys.stderr)
 
 
 class Export:
@@ -89,6 +122,8 @@ class Export:
         require(manifest["schemaVersion"] == 2 and manifest["layers"], "empty image")
         for layer in manifest["layers"]:
             self.blob(layer, parse=False)
+        if args.inspect:
+            check_loaded(args.inspect, cfg, len(manifest["layers"]))
         if native:
             # Only the native image and its own BuildKit provenance may enter the release.
             require(len(entries) == 2 and platform_of(desc["platform"]) == platform, "unexpected native index")
@@ -167,17 +202,20 @@ def main():
     parser.add_argument("--dtf-revision", required=True)
     parser.add_argument("--platform", default="linux/amd64")
     parser.add_argument("--service", choices=SERVICES)
+    parser.add_argument("--inspect", type=Path, help="compare one docker image inspect result to the verified config")
     parser.add_argument("--arm64", type=Path, help="second native export to pair with the amd64 archive")
     parser.add_argument("--release", type=Path, help="new OCI archive containing both verified native exports")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
+    if args.inspect and (not args.service or args.arm64 or args.release):
+        parser.error("--inspect requires one service and one platform")
     if args.arm64 or args.release:
         if not (args.arm64 and args.release and args.service and args.platform == "linux/amd64"):
             parser.error("pairing requires an amd64 archive, --arm64, --release and --service")
-    paths = [p for p in (args.archive, args.arm64, args.release) if p is not None]
+    paths = [p for p in (args.archive, args.arm64, args.release, args.inspect) if p is not None]
     if any(args.out.resolve() == p.resolve() or (args.out.exists() and p.exists() and args.out.samefile(p))
            for p in paths):
-        parser.error("receipt must not overwrite an archive")
+        parser.error("receipt must not overwrite an input or archive")
     with tarfile.open(args.archive, "r:*") as archive:
         source = Export(archive)
         if args.arm64:
