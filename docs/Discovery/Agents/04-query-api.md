@@ -1,6 +1,6 @@
 # Agents — Query API, SSE, infrastructure и dev gRPC
 
-Queries читают только `ReadModel.agents`, кроме SSE (`registry_events`) и infrastructure. Domain/Event Store не вызываются для query DTO. Projection асинхронна: временный 404/stale result после command 200 — фактический baseline.
+DTO запросов строятся из `ReadModel.agents`, SSE — из `registry_events`. Запросы не воспроизводят Event Store. Проекция асинхронна: у отдельных запросов возможны временные 404 или прежние значения. Для полного снимка Rust проверяет согласованность с резервами.
 
 ## Три query routes `AgentsController`
 
@@ -31,9 +31,12 @@ Service-only batch seed/resync активных привязок; handler воз
 | Valid JWT, но не service; service без non-blank product claim | 403 |
 | Service product claim != query product (Ordinal) | 403 |
 | Missing/blank query product после valid service identity | 400 `product обязателен` |
-| Совпадающий service product | 200, включая `[]` |
+| Совпадающий service product, согласованный снимок | 200, включая `[]` |
+| Rust: снимок пока не подтверждён или хранилище недоступно | 503 без привязок; повторить GET, не выполнять регистрацию |
 
 Это более строгое product rule, чем CurrentSession/gRPC/SSE. Публичный List sessionId не раскрывает; SessionBindings раскрывает только одну product scope.
+
+После рестарта первый успешный ответ уже учитывает подтверждённые назначения, смены и снятия. В режиме одного писателя Rust ждёт согласованного снимка до 750 мс, не подменяя его частичным ответом. При 503 не очищать клиентский кэш по пустому телу. Роль в уведомлении v1 может обозначать инициатора, а не изменённую роль: обновлять привязки полным снимком продукта.
 
 ## `GET /notifications/stream?product=`
 

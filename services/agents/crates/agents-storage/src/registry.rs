@@ -115,7 +115,7 @@ struct RegistryFields {
 }
 
 #[derive(Serialize, Deserialize)]
-struct RegistryPayload(#[serde(with = "RegistryFields")] AgentRegistryEvent);
+pub(crate) struct RegistryPayload(#[serde(with = "RegistryFields")] AgentRegistryEvent);
 
 impl From<(i64, Json<RegistryPayload>)> for RegistryStoredEvent {
     fn from((sequence, Json(RegistryPayload(event))): (i64, Json<RegistryPayload>)) -> Self {

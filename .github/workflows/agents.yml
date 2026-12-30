@@ -1,5 +1,8 @@
 name: Agents CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, mrd/rust-microservices-migration]
@@ -161,6 +164,12 @@ jobs:
           name: agents-differential
           path: artifacts/agents-differential
           if-no-files-found: error
+      - name: Verify Rust bindings after an interrupted projection and restart
+        timeout-minutes: 5
+        run: >-
+          .venv/bin/python -B tools/check_agents_replay.py --isolated-runner --check-restart
+          --rust services/agents/target/debug/agents-api
+          --pg-bin "$(pg_config --bindir)"
 
   image:
     runs-on: ubuntu-latest

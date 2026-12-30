@@ -33,7 +33,7 @@ impl AgentServices {
         store: Arc<PostgresAgentsStore>,
         mode: AgentsContractMode,
     ) -> Result<Self, RepositoryError> {
-        store.migrate().await?;
+        store.prepare_for_serving().await?;
         let bus = Arc::new(InMemoryEventBus::<Agents>::new());
         bus.subscribe(Arc::new(store.durable_handler()))
             .await

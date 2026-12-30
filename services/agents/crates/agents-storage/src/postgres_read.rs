@@ -1,22 +1,37 @@
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
 use agents_internal_contracts::AgentReadModel;
 use dtf_readrepo_postgres::map_sqlx_error;
 use dtf_seedworks::RepositoryError;
 use sqlx::{PgPool, Postgres, Row};
+use tokio::sync::{RwLock, RwLockWriteGuard};
 use uuid::Uuid;
 
-const SELECT_AGENT: &str = r#"SELECT
+pub(crate) const SELECT_AGENT: &str = r#"SELECT
     "Id", "Product", "Role", "SessionId", "RegisteredAt", "State", "Version"
     FROM "ReadModel"."agents""#;
 
 #[derive(Clone)]
 pub struct PostgresAgentsReadStore {
     pool: PgPool,
+    binding_changes: Arc<RwLock<HashMap<Uuid, i64>>>,
 }
 
 impl PostgresAgentsReadStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            binding_changes: Arc::default(),
+        }
     }
+
+    // In the single writer, serialize reserve → durable event → release with
+    // snapshots, but never block the asynchronous projector. A → B → A may
+    // restore an identical reservation before the new RegisteredAt is visible.
+    pub async fn binding_change(&self) -> RwLockWriteGuard<'_, HashMap<Uuid, i64>> {
+        self.binding_changes.write().await
+    }
+
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
@@ -79,12 +94,39 @@ impl PostgresAgentsReadStore {
         &self,
         product: &str,
     ) -> Result<Vec<AgentReadModel>, RepositoryError> {
-        let rows = sqlx::query(&format!(
-            "{SELECT_AGENT} WHERE \"Product\" = $1 AND \"State\" = 'Bound' AND \"SessionId\" IS NOT NULL AND \"RegisteredAt\" IS NOT NULL ORDER BY \"Role\""
-        ))
-            .bind(product).fetch_all(&self.pool).await
-            .map_err(|error| map_sqlx_error("list Agent session bindings", error))?;
-        rows.into_iter().map(decode_agent).collect()
+        // Reservations are only a consistency check, never the source of a
+        // session DTO. A missing row on either side invalidates the WHOLE set.
+        tokio::time::timeout(Duration::from_millis(750), async {
+            loop {
+                let versions = self.binding_changes.read().await;
+                let rows = sqlx::query(
+                    r#"SELECT a.*,
+                    a."Id" IS NULL OR r."Role" IS NULL OR a."RegisteredAt" IS NULL
+                    OR btrim(a."SessionId") = '' AS stale
+                    FROM (SELECT * FROM "ReadModel"."agents"
+                          WHERE "Product" = $1 AND "State" = 'Bound') a
+                    FULL JOIN (SELECT * FROM "ReadModel"."agent_session_reservations"
+                               WHERE "Product" = $1) r
+                    USING ("Product", "Role", "SessionId") ORDER BY a."Role""#,
+                )
+                .bind(product)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| map_sqlx_error("list Agent session bindings", error))?;
+                if rows.iter().all(|row| {
+                    !row.get::<bool, _>("stale")
+                        && versions
+                            .get(&row.get::<Uuid, _>("Id"))
+                            .is_none_or(|v| row.get::<i64, _>("Version") == *v)
+                }) {
+                    return rows.into_iter().map(decode_agent).collect();
+                }
+                drop(versions);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .map_err(|_| RepositoryError::Failure("Agents snapshot not ready".into()))?
     }
 }
 
@@ -140,7 +182,7 @@ pub(crate) async fn clear_agents(pool: &PgPool) -> Result<(), RepositoryError> {
     Ok(())
 }
 
-fn decode_agent(row: sqlx::postgres::PgRow) -> Result<AgentReadModel, RepositoryError> {
+pub(crate) fn decode_agent(row: sqlx::postgres::PgRow) -> Result<AgentReadModel, RepositoryError> {
     let decode = |error| map_sqlx_error("decode Agent", error);
     Ok(AgentReadModel {
         id: row.try_get("Id").map_err(decode)?,

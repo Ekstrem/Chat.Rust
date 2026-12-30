@@ -122,6 +122,241 @@ async fn scalar(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
 }
 
+async fn bindings(app: &Router, service: &str) -> (StatusCode, Value) {
+    request(
+        app,
+        "GET",
+        "/agents/session-bindings?product=Chat",
+        Some(service),
+        None,
+    )
+    .await
+}
+
+async fn committed_rows(pool: &PgPool) -> Value {
+    sqlx::query_scalar(r#"SELECT jsonb_build_array(
+        (SELECT jsonb_agg(e ORDER BY "Id", "Version") FROM "Commands"."DomainEvents" e),
+        (SELECT jsonb_agg(j ORDER BY "Sequence") FROM "ReadModel"."registry_events" j),
+        (SELECT jsonb_agg(r ORDER BY "Product", "Role") FROM "ReadModel"."agent_session_reservations" r),
+        (SELECT jsonb_agg(a ORDER BY "Id") FROM "ReadModel"."agents" a))"#)
+        .fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn restart_restores_transferred_session_before_first_snapshot_without_new_events() {
+    let (_, pool, app) = fixture().await;
+    let service = jwt("@service", "service");
+    for (role, session) in [("@A", "s1"), ("@A", "s2"), ("@B", "s1")] {
+        let body = register_body(Uuid::new_v4(), role, session);
+        assert_eq!(
+            post(&app, "/agents/register", None, body).await.0,
+            StatusCode::OK
+        );
+        wait_session(&app, &service, role, Some(session)).await;
+        if (role, session) == ("@A", "s1") {
+            sqlx::query(r#"CREATE TABLE fixture_before AS TABLE "ReadModel"."agents""#)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    }
+    let saved = committed_rows(&pool).await;
+    assert_eq!(saved[0].as_array().unwrap().len(), 3);
+    assert_eq!(saved[1].as_array().unwrap().len(), 3);
+    let expected = bindings(&app, &service).await;
+    assert_eq!(expected.0, StatusCode::OK);
+    assert_eq!(expected.1.as_array().unwrap().len(), 2);
+    assert_eq!(expected.1[0]["role"], "@A");
+    assert_eq!(expected.1[0]["sessionId"], "s2");
+    assert_eq!(expected.1[1]["role"], "@B");
+    assert_eq!(expected.1[1]["sessionId"], "s1");
+    drop(app);
+
+    // Only the projection in this disposable database missed the two final commits.
+    sqlx::raw_sql(r#"DELETE FROM "ReadModel"."agents" WHERE "Role" = '@B';
+        UPDATE "ReadModel"."agents" a SET ("SessionId", "RegisteredAt", "Version") =
+            (b."SessionId", b."RegisteredAt", b."Version") FROM fixture_before b WHERE a."Id" = b."Id";
+        DROP TABLE fixture_before;"#).execute(&pool).await.unwrap();
+    let restarted = build_postgres_app(
+        pool.clone(),
+        pool.clone(),
+        AgentsAuth::required(KEY).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bindings(&restarted, &service).await, expected);
+    assert_eq!(committed_rows(&pool).await, saved);
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn restart_refuses_reservation_drift_or_registry_gap_without_partial_repair() {
+    for fault in [
+        r#"UPDATE "ReadModel"."agent_session_reservations" SET "SessionId" = 'wrong'"#,
+        r#"DELETE FROM "ReadModel"."registry_events""#,
+    ] {
+        let (_, pool, app) = fixture().await;
+        let body = register_body(Uuid::new_v4(), "@A", "s1");
+        assert_eq!(
+            post(&app, "/agents/register", None, body).await.0,
+            StatusCode::OK
+        );
+        wait_session(&app, &jwt("@service", "service"), "@A", Some("s1")).await;
+        drop(app);
+        assert_eq!(
+            sqlx::query(fault)
+                .execute(&pool)
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        sqlx::query(r#"DELETE FROM "ReadModel"."agents" WHERE "Role" = '@A'"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let before = committed_rows(&pool).await;
+        assert!(build_postgres_app(
+            pool.clone(),
+            pool.clone(),
+            AgentsAuth::required(KEY).unwrap()
+        )
+        .await
+        .is_err());
+        assert_eq!(committed_rows(&pool).await, before);
+    }
+}
+
+async fn block_projection(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::uuid::text))")
+        .bind(i32::from_be_bytes(*b"AGNT"))
+        .bind(agent_id("Chat", "@A"))
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    lock
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn bindings_fail_closed_while_rebind_or_deregister_projection_is_blocked() {
+    let (_, pool, app) = fixture().await;
+    let service = jwt("@service", "service");
+    let initial = register_body(Uuid::new_v4(), "@A", "session-old");
+    assert_eq!(
+        post(&app, "/agents/register", None, initial).await.0,
+        StatusCode::OK
+    );
+    wait_session(&app, &service, "@A", Some("session-old")).await;
+    for session in [Some("session-new"), None] {
+        let lock = block_projection(&pool).await;
+        let token = Uuid::new_v4();
+        let (path, body) = match session {
+            Some(id) => ("/agents/register", register_body(token, "@A", id)),
+            None => (
+                "/agents/deregister",
+                json!({"correlationToken":token,"product":"Chat","role":"@A"}),
+            ),
+        };
+        let response = tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(post(&app, path, None, body).await.0, StatusCode::OK);
+            bindings(&app, &service).await
+        })
+        .await
+        .expect("snapshot must not wait indefinitely for projection");
+        assert_eq!(response.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!response.1.to_string().contains("session-old"));
+        assert!(!response.1.to_string().contains("session-new"));
+        lock.rollback().await.unwrap();
+        wait_session(&app, &service, "@A", session).await;
+        let (status, rows) = bindings(&app, &service).await;
+        assert_eq!(status, StatusCode::OK);
+        match session {
+            Some(id) => assert_eq!(rows[0]["sessionId"], id),
+            None => assert_eq!(rows, json!([])),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn commands_before_first_projection_keep_registry_and_reused_session_version() {
+    let (_, pool, app) = fixture().await;
+    let service = jwt("@service", "service");
+    let lock = block_projection(&pool).await;
+    for session in ["s1", "s2"] {
+        let body = register_body(Uuid::new_v4(), "@A", session);
+        assert_eq!(
+            post(&app, "/agents/register", None, body).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            bindings(&app, &service).await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    let body = json!({"correlationToken":Uuid::new_v4(),"product":"Chat","role":"@A"});
+    assert_eq!(
+        post(&app, "/agents/deregister", None, body).await.0,
+        StatusCode::OK
+    );
+    let rows = committed_rows(&pool).await;
+    assert_eq!(rows[0].as_array().unwrap().len(), 3);
+    assert_eq!(rows[1].as_array().unwrap().len(), 3);
+    assert!(rows[2].is_null() && rows[3].is_null());
+    lock.rollback().await.unwrap();
+    let store = PostgresAgentsStore::new(pool.clone(), pool.clone());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !store
+            .read_store()
+            .by_subject("Chat", "@A")
+            .await
+            .unwrap()
+            .is_some_and(|row| row.state == "Unbound")
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(app);
+    let app = build_postgres_app(
+        pool.clone(),
+        pool.clone(),
+        AgentsAuth::required(KEY).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(bindings(&app, &service).await, (StatusCode::OK, json!([])));
+
+    let body = register_body(Uuid::new_v4(), "@A", "s1");
+    assert_eq!(
+        post(&app, "/agents/register", None, body).await.0,
+        StatusCode::OK
+    );
+    let (status, before) = bindings(&app, &service).await;
+    assert_eq!(status, StatusCode::OK);
+    let lock = block_projection(&pool).await;
+    for session in ["s2", "s1"] {
+        let body = register_body(Uuid::new_v4(), "@A", session);
+        assert_eq!(
+            post(&app, "/agents/register", None, body).await.0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        bindings(&app, &service).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    lock.rollback().await.unwrap();
+    let (status, after) = bindings(&app, &service).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after[0]["sessionId"], "s1");
+    assert_ne!(after[0]["registeredAt"], before[0]["registeredAt"]);
+}
+
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn concurrent_retries_rebind_and_terminal_remove_keep_one_consistent_state() {

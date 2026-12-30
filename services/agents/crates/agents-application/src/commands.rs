@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use agents_domain::{AgentAnemicModel, AgentResult, Agents};
 use agents_domain_services::{AggregateCompletion, AggregateProvider};
@@ -73,21 +73,27 @@ impl AgentCommands {
         &self,
         command: AgentCommand,
     ) -> Result<AgentOperationResult, RepositoryError> {
+        let mut versions = self.read_store.binding_change().await;
         let token = correlation_token(&command);
         if let Some(existing) = self.repository.get_by_correlation_token(token).await? {
             return Ok(success(existing.id, Vec::new()));
         }
 
-        match command {
-            AgentCommand::Register(request) => self.register(request).await,
+        let released = match command {
+            AgentCommand::Register(request) => return self.register(request, &mut versions).await,
             AgentCommand::Deregister(request) => self.deregister(request).await,
             AgentCommand::Remove(request) => self.remove(request).await,
+        }?;
+        if released.success {
+            versions.remove(&released.agent_id);
         }
+        Ok(released)
     }
 
     async fn register(
         &self,
         request: RegisterCommand,
+        versions: &mut HashMap<Uuid, i64>,
     ) -> Result<AgentOperationResult, RepositoryError> {
         let id = agent_id(&request.product, &request.role);
         let bound_to_another = self.read_store.list(None).await?.into_iter().any(|row| {
@@ -149,6 +155,7 @@ impl AgentCommands {
                 .await?;
             return Ok(failure(result.reasons().to_vec()));
         }
+        versions.insert(id, result.business_operation_data().model().version);
         Ok(success(id, with_warning(&result, warning)))
     }
 

@@ -415,7 +415,7 @@ async fn session_bindings(
     }
     match state.services.queries.session_bindings(&product).await {
         Ok(views) => Json(views).into_response(),
-        Err(error) => internal(error),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 
