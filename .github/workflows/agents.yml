@@ -225,6 +225,17 @@ jobs:
           --dotnet "$REFERENCE_DLL"
           --rust "$RUNNER_TEMP/release/agents-api"
           --pg-bin "$(pg_config --bindir)"
+      - name: Verify cold starts with incomplete projections and inconsistent history
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          case "$OCI_PLATFORM" in
+            linux/amd64) seed=(dotnet --dotnet "$REFERENCE_DLL") ;;
+            linux/arm64) seed=(rust) ;;
+            *) exit 1 ;;
+          esac
+          python3 -B tools/check_agents_replay.py --isolated-runner --check-history "${seed[@]}" \
+            --rust "$RUNNER_TEMP/release/agents-api" --pg-bin "$(pg_config --bindir)"
       - uses: actions/upload-artifact@v4
         if: matrix.arch == 'amd64'
         with:
