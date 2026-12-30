@@ -200,6 +200,7 @@ jobs:
         run: dotnet build dotnet-chat/src/Agents.Api/Agents.Api.csproj --configuration Release
       - name: Differential HTTP SSE gRPC acceptance
         if: matrix.arch == 'amd64'
+        id: parity
         run: >-
           .venv/bin/python tools/compare_agents.py
           --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
@@ -210,7 +211,9 @@ jobs:
           --pg-user postgres
           --out artifacts/agents-differential
       - name: Verify registry replay across cutover and rollback on one database
-        if: matrix.arch == 'amd64'
+        # A parity failure still fails this job. Exercise the independent fresh
+        # database even in that case, never when setup failed or was cancelled.
+        if: "!cancelled() && matrix.arch == 'amd64' && (steps.parity.outcome == 'success' || steps.parity.outcome == 'failure')"
         timeout-minutes: 5
         run: >-
           .venv/bin/python -B tools/check_agents_replay.py --isolated-runner
