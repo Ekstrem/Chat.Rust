@@ -135,7 +135,8 @@ jobs:
       - name: Build Rust AccessControl
         working-directory: services/access-control
         run: cargo build -p access-control-api --locked
-      - name: Differential HTTP acceptance
+      - name: Differential HTTP and single-writer PostgreSQL handoff
+        id: differential
         run: >-
           python3 tools/compare_access_control.py
           --dotnet dotnet-chat/src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll
@@ -144,11 +145,13 @@ jobs:
           --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
           --pg-port 5432
           --pg-user postgres
+          --isolated-runner --check-handoff
           --out artifacts/access-control-differential
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.differential.outcome != 'skipped' }}
         with:
           name: access-control-differential
-          path: artifacts/access-control-differential
+          path: artifacts/access-control-differential/access-control-differential.json
           if-no-files-found: error
 
   image:
