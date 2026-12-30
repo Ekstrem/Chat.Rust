@@ -56,6 +56,8 @@ jobs:
           file: services/${{ inputs.service }}/Dockerfile
           platforms: linux/${{ matrix.arch }}
           push: false
+          # A named OCI export gives BuildKit a subject for the in-toto statement.
+          tags: ghcr.io/ekstrem/agentscommunication/${{ inputs.service }}:sha-${{ github.sha }}
           provenance: mode=min
           outputs: type=oci,dest=${{ runner.temp }}/${{ inputs.service }}-${{ matrix.arch }}.oci.tar
           build-args: |
@@ -176,14 +178,17 @@ jobs:
           amd="amd64/$SERVICE-amd64.oci.tar"
           arm="arm64/$SERVICE-arm64.oci.tar"
           verify=(python3 -I tools/verify_oci_image.py "$amd" --service "$SERVICE" --dtf-revision "$DTF_REVISION")
+          if ! "${verify[@]}" --revision "$GITHUB_SHA" --arm64 "$arm" --release release.oci.tar --out release.json 2> verify.log; then
+            echo "::error title=OCI pair::$(tr -cd '[:alnum:] .:/_-' < verify.log | cut -c1-400)"
+            exit 1
+          fi
+          jq -e --slurpfile a amd64/oci-receipt.json --slurpfile b arm64/oci-receipt.json '.images == ($a + $b)' release.json
           if "${verify[@]}" --revision "$GITHUB_SHA" --arm64 "$amd" --release bad.tar --out bad.json 2> bad.log; then exit 1; fi
           grep -F 'expected exactly one linux/arm64 image' bad.log
           if "${verify[@]}" --revision wrong --arm64 "$arm" --release bad.tar --out bad.json 2> bad.log; then exit 1; fi
           grep -F 'Chat.Rust revision mismatch' bad.log
           test ! -e bad.tar
           test ! -e bad.json
-          "${verify[@]}" --revision "$GITHUB_SHA" --arm64 "$arm" --release release.oci.tar --out release.json
-          jq -e --slurpfile a amd64/oci-receipt.json --slurpfile b arm64/oci-receipt.json '.images == ($a + $b)' release.json
       - name: Rehearse a digest-preserving transfer with no registry writes
         id: transfer
         run: |

@@ -98,6 +98,8 @@ class Export:
                     annotations.get("vnd.docker.reference.type") == "attestation-manifest" and
                     annotations.get("vnd.docker.reference.digest") == desc["digest"], "unbound attestation")
             metadata = self.blob(att)
+            if "subject" in metadata:
+                require(metadata["subject"]["digest"] == desc["digest"], "wrong OCI subject")
             self.blob(metadata["config"], parse=False)
             require(metadata["layers"], "missing provenance")
             for layer in metadata["layers"]:
@@ -106,8 +108,8 @@ class Export:
                 require(statement.get("predicateType") in ("https://slsa.dev/provenance/v0.2",
                                                            "https://slsa.dev/provenance/v1"), "not build provenance")
                 subjects = statement.get("subject")
-                require(isinstance(subjects, list) and subjects and
-                        all(s["digest"].get("sha256") == desc["digest"][7:] for s in subjects),
+                require(isinstance(subjects, list) and subjects, "missing attestation subject")
+                require(all(s["digest"].get("sha256") == desc["digest"][7:] for s in subjects),
                         "wrong attestation subject")
         return entries, {
             "scope": "OCI archive integrity and declared provenance; not registry or runtime evidence",
