@@ -190,7 +190,7 @@ jobs:
           file: services/board/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ghcr.io/ekstrem/chat-board:sha-${{ steps.revision.outputs.sha7 }}
+          tags: ghcr.io/ekstrem/agentscommunication/chat-board:sha-${{ steps.revision.outputs.sha7 }}
           build-args: |
             CHAT_RUST_REVISION=${{ github.sha }}
             DTF_REVISION=${{ env.DTF_REVISION }}
