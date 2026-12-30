@@ -1,24 +1,33 @@
 name: Board CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, mrd/rust-microservices-migration, do/verify-native-oci]
     paths:
       - services/board/**
+      - tools/compare_agents.py
       - tools/compare_board.py
       - tools/verify_oci_image.py
       - docs/Discovery/Board/**
       - docs/TEST_CASE_PARITY.md
       - .github/workflows/board.yml
+      - .github/workflows/native-oci.yml
+      - .github/workflows/publish-oci.yml
   pull_request:
     branches: [main]
     paths:
       - services/board/**
+      - tools/compare_agents.py
       - tools/compare_board.py
       - tools/verify_oci_image.py
       - docs/Discovery/Board/**
       - docs/TEST_CASE_PARITY.md
       - .github/workflows/board.yml
+      - .github/workflows/native-oci.yml
+      - .github/workflows/publish-oci.yml
 
 concurrency:
   group: board-${{ github.ref }}
@@ -32,6 +41,8 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      dtf_revision: ${{ steps.pin.outputs.dtf_revision }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/services/board/target
     services:
@@ -47,6 +58,12 @@ jobs:
           --health-interval 2s --health-timeout 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
+      # Board is standalone; the DTF pin is a release label, not a Cargo dependency.
+      - name: Validate release metadata
+        id: pin
+        run: |
+          [[ "$DTF_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          echo "dtf_revision=$DTF_REVISION" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -138,61 +155,23 @@ jobs:
           if-no-files-found: error
 
   image:
-    runs-on: ubuntu-latest
     needs: verify
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build AMD64 OCI archive
-        run: >-
-          docker buildx build --platform linux/amd64
-          --file services/board/Dockerfile
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          --output type=oci,dest=artifacts/board-amd64.oci.tar .
-      - name: Verify OCI manifest and layers
-        run: >-
-          python3 tools/verify_oci_image.py artifacts/board-amd64.oci.tar
-          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
-          --out artifacts/oci-receipt.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: board-amd64-oci
-          path: |
-            artifacts/board-amd64.oci.tar
-            artifacts/oci-receipt.json
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-oci.yml
+    with:
+      service: board
+      dtf_revision: ${{ needs.verify.outputs.dtf_revision }}
 
-  # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
   ghcr:
-    runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, differential, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Short revision
-        id: revision
-        run: echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push board
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: services/board/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/ekstrem/agentscommunication/board:sha-${{ steps.revision.outputs.sha7 }}
-          build-args: |
-            CHAT_RUST_REVISION=${{ github.sha }}
-            DTF_REVISION=${{ env.DTF_REVISION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    uses: ./.github/workflows/publish-oci.yml
+    with:
+      service: board
+      artifact: ${{ needs.image.outputs.artifact }}
+      archive_sha: ${{ needs.image.outputs.archive_sha }}
+      index_digest: ${{ needs.image.outputs.index_digest }}

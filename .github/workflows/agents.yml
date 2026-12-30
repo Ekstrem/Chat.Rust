@@ -1,5 +1,8 @@
 name: Agents CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, mrd/rust-microservices-migration, do/verify-native-oci]
@@ -30,7 +33,6 @@ concurrency:
 
 env:
   DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
-  DTF_REF: mrd/dtf-53c806b-pinned
   DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
   PGPASSWORD: chat_dev
 
@@ -55,7 +57,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
       - name: Match the test library to both image builds
         id: pin
@@ -127,7 +129,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ needs.verify.outputs.dtf_revision }}
           path: DigiTFactory.Rust.Libraries
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"

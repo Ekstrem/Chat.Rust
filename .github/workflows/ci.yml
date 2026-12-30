@@ -1,5 +1,8 @@
 name: Chat.Rust CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, dev*, mrd/rust-microservices-migration, do/verify-native-oci]
@@ -7,12 +10,13 @@ on:
     branches: [main]
 
 env:
-  DTF_REF: mrd/dtf-53c806b-pinned
   DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      dtf_revision: ${{ steps.pin.outputs.dtf_revision }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -32,8 +36,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
+      - name: Match the test library to both image builds
+        id: pin
+        run: |
+          test "$(git -C DigiTFactory.Rust.Libraries rev-parse HEAD)" = "$DTF_REVISION"
+          echo "dtf_revision=$DTF_REVISION" >> "$GITHUB_OUTPUT"
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
       - uses: dtolnay/rust-toolchain@stable
@@ -84,16 +93,20 @@ jobs:
           --read-port 56442 --query-port 56443 --
           cargo test -p messages-api --test replica_query --locked -- --ignored --test-threads=1
 
-  docker:
+  # Keep the root Dockerfile's Single-profile test separate from the release image.
+  single:
     runs-on: ubuntu-latest
     needs: verify
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ needs.verify.outputs.dtf_revision }}
           path: DigiTFactory.Rust.Libraries
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
       - name: Build image
         run: >-
@@ -104,63 +117,33 @@ jobs:
           -t chat-rust:${{ github.sha }} .
       - name: Smoke test container
         run: |
-          docker run -d --name chat-rust -p 18080:8080 -e CHAT_ALLOW_ANONYMOUS=true chat-rust:${{ github.sha }}
+          docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false chat-rust:${{ github.sha }}
+          trap 'docker rm -f chat-rust >/dev/null' EXIT
           for i in {1..30}; do
             if curl --fail --silent http://127.0.0.1:18080/health; then exit 0; fi
             sleep 1
           done
           docker logs chat-rust
           exit 1
-      - name: Build AMD64 OCI archive
-        run: >-
-          docker buildx build --platform linux/amd64
-          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          --output type=oci,dest=artifacts/messages-amd64.oci.tar .
-      - name: Verify OCI manifest and layers
-        run: >-
-          python3 tools/verify_oci_image.py artifacts/messages-amd64.oci.tar
-          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
-          --out artifacts/oci-receipt.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: messages-amd64-oci
-          path: |
-            artifacts/messages-amd64.oci.tar
-            artifacts/oci-receipt.json
-          if-no-files-found: error
 
-  # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
-  ghcr:
-    runs-on: ubuntu-latest
+  docker:
     needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-oci.yml
+    with:
+      service: messages
+      dtf_revision: ${{ needs.verify.outputs.dtf_revision }}
+
+  ghcr:
+    needs: [verify, single, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Short revision
-        id: revision
-        run: echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push messages
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: services/messages/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/ekstrem/agentscommunication/messages:sha-${{ steps.revision.outputs.sha7 }}
-          build-args: |
-            CHAT_RUST_REVISION=${{ github.sha }}
-            DTF_REVISION=${{ env.DTF_REVISION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    uses: ./.github/workflows/publish-oci.yml
+    with:
+      service: messages
+      artifact: ${{ needs.docker.outputs.artifact }}
+      archive_sha: ${{ needs.docker.outputs.archive_sha }}
+      index_digest: ${{ needs.docker.outputs.index_digest }}
