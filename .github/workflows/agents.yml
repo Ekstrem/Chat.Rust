@@ -2,7 +2,7 @@ name: Agents CI
 
 on:
   push:
-    branches: [main, mrd/rust-microservices-migration]
+    branches: [main, mrd/rust-microservices-migration, do/verify-native-oci]
     paths:
       - services/agents/**
       - tools/compare_agents.py
