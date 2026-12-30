@@ -5,7 +5,7 @@ permissions:
 
 on:
   push:
-    branches: [main, mrd/rust-microservices-migration]
+    branches: [main, mrd/rust-microservices-migration, do/verify-native-client]
     paths:
       - services/access-control/**
       - Cargo.toml
