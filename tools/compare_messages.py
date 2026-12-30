@@ -5,6 +5,8 @@ Requires .NET Release builds of Messages.Api and AccessControl.Api and a Rust
 release binary. Creates new PostgreSQL databases with createdb, never touches
 an existing database other than connecting to create them. Leaves the new DBs
 and service logs for inspection; destroy the disposable cluster after use.
+--check-handoff is a separate, authenticated single-writer CI scenario. Use only
+with an isolated runner, its disposable PostgreSQL and a synthetic PGPASSWORD.
 """
 
 import argparse
@@ -28,7 +30,12 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
-CLIENT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+CLIENT = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 KEY = secrets.token_hex(32)
 
 
@@ -67,8 +74,8 @@ def result(base, path, jwt=None, payload=None, headers=None):
         return response.status, body
 
 
-def until(check, label):
-    end = time.monotonic() + 15
+def until(check, label, timeout=15):
+    end = time.monotonic() + timeout
     while time.monotonic() < end:
         value = check()
         if value:
@@ -86,11 +93,12 @@ def allocate_listeners(count):
 
 
 @contextmanager
-def service(name, argv, port, settings, log_dir, crash_on_exit=False):
+def service(name, argv, port, settings, log_dir, crash_on_exit=False, *, child_env=None):
     # Strip inherited service settings to avoid connecting to a non-fixture DB.
     inherited = ("CHAT_", "ASPNETCORE_", "DOTNET_", "ConnectionStrings__", "Services__", "Jwt__",
                  "Sse__", "ReadStore__", "EventStore__", "PG", "AuthMode", "BypassAuth", "DEPLOYMENT_PROFILE")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(inherited)}
+    env = (dict(child_env) if child_env is not None else
+           {k: v for k, v in os.environ.items() if not k.startswith(inherited)})
     env.update(settings)
     base = f"http://127.0.0.1:{port}"
     logfile = log_dir / f"{name}.log"
@@ -103,7 +111,7 @@ def service(name, argv, port, settings, log_dir, crash_on_exit=False):
                 except urllib.error.URLError:
                     return False
 
-            until(ready, f"{name} /hc; inspect {logfile}")
+            until(ready, f"{name} /hc; inspect {logfile}", timeout=45 if child_env is not None else 15)
             yield base
         finally:
             if proc.poll() is None:
@@ -528,8 +536,187 @@ def verify_store_placement(stores, split):
     return result
 
 
+def handoff_snapshot(query):
+    # One statement, including the complete durable rows, not just row counts.
+    return json.loads(query('''SELECT jsonb_build_array(
+        (SELECT coalesce(jsonb_agg(d ORDER BY "Id", "Version"), '[]') FROM "Commands"."DomainEvents" d),
+        (SELECT coalesce(jsonb_agg(e ORDER BY "Sequence"), '[]') FROM "ReadModel"."integration_events" e),
+        (SELECT coalesce(jsonb_agg(m ORDER BY "Id"), '[]') FROM "ReadModel"."messages" m),
+        (SELECT coalesce(jsonb_agg(i ORDER BY "Id"), '[]') FROM "ReadModel"."inbox" i),
+        (SELECT coalesce(jsonb_agg(c ORDER BY "Id"), '[]') FROM "ReadModel"."last_read" c))'''))
+
+
+def handoff_retry_ok(status, reply, expected_id, unchanged):
+    return (unchanged and status == 200 and isinstance(reply, dict)
+            and reply.get("success") is True and reply.get("messageId") == expected_id)
+
+
+def handoff(args, chat, rust, out, password):
+    """Use the production API for both writers. No rebuild or live DB option."""
+    keep = {"PATH", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP", "SYSTEMROOT", "DOTNET_ROOT"}
+    child_env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    child_env.update(HOME=str(out), USERPROFILE=str(out), DOTNET_CLI_HOME=str(out),
+                     DOTNET_CLI_TELEMETRY_OPTOUT="1", NO_PROXY="127.0.0.1,localhost")
+    pg_env = dict(child_env, PGPASSWORD=password, PGCLIENTENCODING="UTF8", PGCONNECT_TIMEOUT="5")
+    pg = ["-w", "-h", "127.0.0.1", "-p", str(args.pg_port), "-U", args.pg_user]
+    names = {key: f"messages_ci_{key}_{uuid.uuid4().hex}" for key in ("acl", "native", "legacy", "imported")}
+    created = set()
+
+    def sql(key, statement, data=None):
+        db = names[key]
+        assert db in created
+        return subprocess.run([args.psql, *pg, "-XqAt", "-v", "ON_ERROR_STOP=1", "-d", db, "-c", statement],
+                              input=data, capture_output=True, timeout=15, check=True, env=pg_env).stdout
+
+    def snapshot(key):
+        return handoff_snapshot(lambda statement: sql(key, statement))
+
+    for key, db in names.items():
+        subprocess.run([args.createdb, *pg, "--maintenance-db=postgres", "--template=template0", db],
+                       env=pg_env, capture_output=True, check=True, timeout=30)
+        created.add(db)
+        assert sql(key, 'SELECT current_database()').decode().strip() == db
+
+    author, reader = token("Chat", "@TestSender"), token("Peer", "@TestReader")
+    machine, target = token("Chat", "@Messages", "service"), "@TestReader@Peer"
+    inbox = "/messages/inbox?product=Peer&role=%40TestReader"
+    cursor = "/messages/read-cursor?product=Peer&role=%40TestReader"
+    stream = "/notifications/stream?product=Chat"
+    send = "/messages/send"
+
+    @contextmanager
+    def start(key, stage, *, reference=False):
+        db, port = names[key], allocate_listeners(1)[0]
+        assert db in created
+        if reference:
+            component = "AccessControl" if key == "acl" else "Messages"
+            dll = chat / f"src/{component}.Api/bin/Release/net8.0/{component}.Api.dll"
+            argv = ["dotnet", dll]
+            settings = dotnet_settings(port, args.pg_port, args.pg_user, db, Sse__HeartbeatMs="500")
+            for field in ("ConnectionStrings__CommandDb", "ConnectionStrings__ReadDb"):
+                settings[field] += ";Password=" + password
+            if key != "acl":
+                settings.update(Services__AccessControl=access + "/", Services__AccessControlToken=machine)
+        else:
+            argv = [rust]
+            dsn = f"postgres://{args.pg_user}:{password}@127.0.0.1:{args.pg_port}/{db}?sslmode=disable"
+            settings = dict(DEPLOYMENT_PROFILE="BudgetCqrs", AuthMode="required", CHAT_ENVIRONMENT="Production",
+                            CHAT_POSTGRES_URL=dsn, CHAT_READ_POSTGRES_URL=dsn, CHAT_LISTEN_ADDR=f"127.0.0.1:{port}",
+                            CHAT_JWT_SIGNING_KEY=KEY, CHAT_ACCESS_CONTROL_TRANSPORT="http", CHAT_SSE_HEARTBEAT_MS="500",
+                            CHAT_ACCESS_CONTROL_URL=access + "/", CHAT_ACCESS_CONTROL_TOKEN=machine)
+        with service(f"{key}-{stage}", argv, port, settings, out, child_env=child_env) as base:
+            yield base
+        until(lambda: sql(key, 'SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() '
+                               'AND pid<>pg_backend_pid()').strip() == b'0', 'previous writer stopped')
+
+    def ok(base, path, jwt, payload=None):
+        status, response = result(base, path, jwt, payload)
+        assert status == 200 and (payload is None or response["success"] is True)
+        return response
+
+    def seed(key):
+        items = []
+        attachment = str(uuid.uuid4())
+        with start(key, "writer", reference=key == "legacy") as base:
+            for index in (1, 2):
+                body = dict(product="Chat", role="@TestSender", to=target, text=f"Проверка {index} 🟣",
+                            correlationToken=str(uuid.uuid4()))
+                with request(base, stream, author) as live:
+                    reply = ok(base, send, author, body)
+                    pointer = event(live)
+                mid = reply["messageId"]
+                assert pointer["messageId"] == mid and pointer["correlationId"] == body["correlationToken"]
+                assert pointer["to"] == target and "text" not in pointer and ok(base, send, author, body) == reply
+                until(lambda: len(snapshot(key)[3]) == index, "initial inbox row")
+                if index == 1:
+                    ok(base, f"/messages/{mid}/read", reader, dict(correlationToken=str(uuid.uuid4()), addressee=target))
+                    until(lambda: snapshot(key)[4], "initial read cursor")
+                else:
+                    ok(base, f"/messages/{mid}/attachments", author,
+                       dict(correlationToken=str(uuid.uuid4()), role=body["role"], attachmentId=attachment))
+                    until(lambda: any(m["Id"] == mid and m["Attachments"] == [attachment] for m in snapshot(key)[2]),
+                          "attachment projection")
+                items.append((body, pointer))
+        rows = snapshot(key)
+        assert list(map(len, rows)) == [4, 2, 2, 2, 1]
+        assert {e["BoundedContext"] for e in rows[0]} == {"IMessages" if key == "legacy" else "Chat"}
+        assert [e["Id"] for e in rows[1]] == [p["eventId"] for _, p in items]
+        return items, attachment
+
+    def check(key, items, attachment):
+        print("Checking", key, "handoff", flush=True)
+        original = snapshot(key)
+        previous = original[4][0]["LastReadAt"]
+        (first, anchor), (body, pointer) = items
+        expected = {anchor["messageId"]: first["text"], pointer["messageId"]: body["text"]}
+        with start(key, "candidate") as base:
+            assert snapshot(key) == original
+            assert result(base, inbox)[0] == 401 and result(base, inbox, author)[0] == 403
+            recent = ok(base, "/messages/recent?product=Chat", author)["messages"]
+            assert len(recent) == 2 and {m["messageId"]: m["text"] for m in recent} == expected
+            assert all(m["to"] == [dict(product="Peer", role="@TestReader")] for m in recent)
+            found = ok(base, "/messages/search?product=Chat", author)
+            assert len(found) == 2 and {m["id"]: m["text"] for m in found} == expected
+            indexed = {m["id"]: m for m in found}
+            receipt = dict(product="Peer", role="@TestReader", moment=previous)
+            assert indexed[anchor["messageId"]]["readReceipts"] == [receipt]
+            assert indexed[pointer["messageId"]]["attachments"] == [attachment]
+            try:
+                with request(base, stream, author, headers={"Last-Event-ID": anchor["eventId"]}) as resumed:
+                    assert key != "imported" and event(resumed) == pointer
+            except urllib.error.HTTPError as error:
+                with error:
+                    assert key == "imported" and error.code in (400, 409)
+            assert ok(base, cursor, reader)["lastReadAt"] == previous and snapshot(key) == original
+            unread = ok(base, inbox, reader)
+            assert unread["since"] == previous and len(unread["messages"]) == 1
+            row = unread["messages"][0]
+            assert (row["messageId"], row["text"]) == (pointer["messageId"], body["text"])
+            last = unread["readUpTo"]
+            assert last == row["timestamp"] > previous and ok(base, cursor, reader)["lastReadAt"] == last
+        saved = snapshot(key)
+        assert saved[:4] == original[:4] and len(saved[4]) == 1 and saved[4][0]["LastReadAt"] == last
+        with start(key, "restart") as base:
+            assert ok(base, inbox, reader)["messages"] == [] and snapshot(key) == saved
+            status, reply = result(base, send, author, body)
+        after = snapshot(key)
+        if not handoff_retry_ok(status, reply, pointer["messageId"], after == saved):
+            same_id = isinstance(reply, dict) and reply.get("messageId") == pointer["messageId"]
+            reason = (f"{key}: original send HTTP {status}, changed={int(after != saved)}, "
+                      f"events_delta={len(after[0])-len(saved[0])}, notifications_delta={len(after[1])-len(saved[1])}, "
+                      f"same_id={int(same_id)}")
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(f"::error title=Messages PostgreSQL handoff::{reason}")
+            print("FAIL", reason)
+            return False
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::notice title=Messages PostgreSQL handoff::{key}: preserved original ID, cursor and history")
+        print("PASS", key, "authenticated restart, cursor, unread, original ID and exact persisted history")
+        return True
+
+    with start("acl", "reference", reference=True) as access:
+        scope = ("Chat", "@TestSender", target)
+        assert not verdict(access, machine, "write", *scope)
+        grant(access, token("Chat", "@EX"), "write", "grant", *scope)
+        until(lambda: verdict(access, machine, "write", *scope), "synthetic cross-product grant")
+        native = seed("native")
+        legacy = seed("legacy")
+        with start("imported", "schema", reference=True):
+            pass
+        # Copy only the three materialized tables between this run's fresh DBs.
+        # The source has no writer. Never delete or rewrite historical events.
+        assert snapshot("imported") == [[], [], [], [], []]
+        archive = snapshot("legacy")
+        for table in ("messages", "inbox", "last_read"):
+            copy = f'COPY "ReadModel"."{table}" '
+            sql("imported", copy + "FROM STDIN BINARY", sql("legacy", copy + "TO STDOUT BINARY"))
+        assert snapshot("legacy") == archive and snapshot("imported") == [[], [], *archive[2:]]
+        outcomes = [check("native", *native), check("legacy", *legacy), check("imported", *legacy)]
+        return int(not all(outcomes))
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--chat", required=True, type=Path, help="original .NET checkout")
     parser.add_argument("--rust", required=True, type=Path, help="Rust release binary")
     parser.add_argument("--createdb", default="createdb")
@@ -540,12 +727,34 @@ def main():
     parser.add_argument("--pg-user", required=True)
     parser.add_argument("--out", required=True, type=Path, help="new directory, outside source control")
     parser.add_argument("--strict", action="store_true", help="exit 1 for any wire difference")
+    parser.add_argument("--isolated-runner", action="store_true")
+    parser.add_argument("--check-handoff", action="store_true", help="only test authenticated, sequential handoff on fresh loopback databases")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,62}", args.pg_user):
         parser.error("--pg-user must be a PostgreSQL identifier")
     if (args.split_stores or args.restart_repair) and not args.psql:
         parser.error("--split-stores and --restart-repair require --psql to verify persisted state")
     chat, rust, out = args.chat.resolve(), args.rust.resolve(), args.out.resolve()
+    if args.check_handoff or args.isolated_runner:
+        password = os.environ.get("PGPASSWORD", "")
+        if (not __debug__ or not args.check_handoff or not args.isolated_runner or not args.psql or
+                args.split_stores or args.restart_repair or args.strict or not 1024 <= args.pg_port <= 65535 or
+                not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", password) or not rust.is_file() or
+                not all((chat / f"src/{name}.Api/bin/Release/net8.0/{name}.Api.dll").is_file()
+                        for name in ("AccessControl", "Messages"))):
+            parser.error("handoff needs assertions, isolated runner, psql, synthetic PGPASSWORD and built services")
+        out.mkdir(parents=True, exist_ok=False)
+        try:
+            return handoff(args, chat, rust, out, password)
+        except Exception as error:
+            # Never include response bodies, SQL output, service logs or credentials in CI.
+            import traceback
+            lines = [str(f.lineno) for f in traceback.extract_tb(error.__traceback__) if f.filename == __file__]
+            reason = f"{type(error).__name__} at compare_messages lines {','.join(lines)}"
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print(f"::error title=Messages handoff fixture::{reason}")
+            print("FAIL Messages handoff:", reason)
+            return 1
     suffix = uuid.uuid4().hex[:12]
     names = ["access", "net", "rust"]
     if args.split_stores:

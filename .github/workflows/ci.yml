@@ -135,17 +135,6 @@ jobs:
           cmp source-index.json copied-index.json
           echo "index_digest=sha256:$(sha256sum source-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "archive_sha=$(sha256sum messages-amd64.oci.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Smoke test the verified release archive on loopback
-        working-directory: ${{ runner.temp }}
-        run: |
-          set -euo pipefail
-          skopeo copy oci-archive:messages-amd64.oci.tar "docker-daemon:chat-rust:$GITHUB_SHA"
-          test "$(docker image inspect --format '{{.Id}}' "chat-rust:$GITHUB_SHA")" = "$(jq -er .configDigest oci-receipt.json)"
-          docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false "chat-rust:$GITHUB_SHA"
-          trap 'docker rm -f chat-rust >/dev/null' EXIT
-          curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 --fail --silent --show-error http://127.0.0.1:18080/health
-          docker cp chat-rust:/usr/local/bin/messages-api ./messages-api
-          test -x ./messages-api
       - uses: actions/upload-artifact@v4
         id: upload
         with:
@@ -156,10 +145,104 @@ jobs:
             ${{ runner.temp }}/source-index.json
           if-no-files-found: error
 
+  handoff:
+    runs-on: ubuntu-latest
+    needs: docker
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: chat_dev
+          POSTGRES_DB: postgres
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.docker.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Check archive checksum and load the linux/amd64 image
+        working-directory: ${{ runner.temp }}/release
+        env:
+          ARCHIVE_SHA: ${{ needs.docker.outputs.archive_sha }}
+          INDEX_DIGEST: ${{ needs.docker.outputs.index_digest }}
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Messages archive::Failed at shell line $LINENO"' ERR
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  messages-amd64.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          sudo apt-get update && sudo apt-get install --yes skopeo postgresql-client
+          skopeo inspect --raw oci-archive:messages-amd64.oci.tar > verified-index.json
+          test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          skopeo copy oci-archive:messages-amd64.oci.tar "docker-daemon:chat-rust:$GITHUB_SHA"
+      - name: Match Docker layers and runtime settings against the verified OCI config
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Messages image::Failed at shell line $LINENO"' ERR
+          config=$(jq -er .configDigest oci-receipt.json)
+          [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+          tar -xOf messages-amd64.oci.tar "blobs/sha256/${config#sha256:}" > config.json
+          printf '%s  config.json\n' "${config#sha256:}" | sha256sum --check
+          # A daemon image ID can identify the converted Docker manifest instead of the OCI config.
+          docker image inspect "chat-rust:$GITHUB_SHA" | jq -e --slurpfile cfg config.json '
+            if length != 1 or ($cfg | length) != 1 then error("expected one image and one config") else . end |
+            .[0] as $image | $cfg[0] as $oci |
+            [
+            if ($image.Os != $oci.os or $image.Architecture != $oci.architecture) then "platform" else empty end,
+            if (($oci.rootfs.diff_ids | length) == 0 or $image.RootFS.Layers != $oci.rootfs.diff_ids) then "layers" else empty end,
+            (["Entrypoint","Cmd","User","Env","WorkingDir","Labels"][] as $k |
+              select($image.Config[$k] != $oci.config[$k]) | $k)
+            ]
+          ' > mismatches.json
+          if ! jq -e 'length == 0' mismatches.json; then
+            echo "::error title=Messages image::OCI mismatch: $(jq -r 'join(",")' mismatches.json)"
+            exit 1
+          fi
+      - name: Smoke test the release container on loopback and extract its binary
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false "chat-rust:$GITHUB_SHA"
+          trap 'docker rm -f chat-rust >/dev/null' EXIT
+          curl --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 --fail --silent --show-error http://127.0.0.1:18080/health
+          docker cp chat-rust:/usr/local/bin/messages-api ./messages-api
+          test -x ./messages-api
+      - uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat
+          ref: af970aeb3aaa2ea550213a4a21487460711341fb
+          path: dotnet-chat
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build historical reference writers for disposable databases only
+        run: |
+          dotnet build dotnet-chat/src/AccessControl.Api/AccessControl.Api.csproj --configuration Release
+          dotnet build dotnet-chat/src/Messages.Api/Messages.Api.csproj --configuration Release
+      - name: Check authenticated Messages handoff, restart and original send retry
+        timeout-minutes: 5
+        env:
+          PGPASSWORD: chat_dev
+        run: >-
+          python3 -I -B tools/compare_messages.py --isolated-runner --check-handoff
+          --chat dotnet-chat --rust "$RUNNER_TEMP/release/messages-api"
+          --pg-user postgres --pg-port 5432 --psql psql --createdb createdb
+          --out "$RUNNER_TEMP/messages-handoff"
+
   # No checkout, Dockerfile, build or cross-run artifact selection in the privileged job.
   ghcr:
     runs-on: ubuntu-latest
-    needs: [verify, docker]
+    needs: [verify, docker, handoff]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
