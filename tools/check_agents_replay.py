@@ -5,15 +5,17 @@ Run only on an isolated runner: the Rust binary listens on all interfaces. No li
 service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
 --check-restart runs a separate Rust-only recovery check with a lagging projection.
+--check-registry-failure checks live bindings on notification and reservation failures.
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
 import sys
 import tempfile
 import time
@@ -325,15 +327,136 @@ def exercise_restart(db):
         print("PASS restart with", "interrupted" if interrupted else "complete", "projection")
 
 
+@contextmanager
+def hold_projection(db, database):
+    # Keep the one old row readable, but block its asynchronous replacement. No
+    # service-specific advisory lock or fixed sleep is needed to reproduce the lag.
+    require_fixture(db, database)
+    cmd = db.pg_command("psql", database, ("-XqAt", "-w", "-v", "ON_ERROR_STOP=1"))
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, env=db.pg_env) as client:
+        try:
+            client.stdin.write(b'''BEGIN;
+                SET LOCAL lock_timeout = '3s'; SET LOCAL idle_in_transaction_session_timeout = '60s';
+                SELECT 1 FROM "ReadModel"."agents" FOR UPDATE;
+                SET LOCAL application_name = 'fixture_projection_held';
+            ''')
+            client.stdin.flush()
+            deadline = time.monotonic() + 8
+            while db.psql("shared", """SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()
+                    AND application_name='fixture_projection_held' AND state='idle in transaction'""") != "1":
+                require(client.poll() is None and time.monotonic() < deadline, "projection lock failed")
+                time.sleep(0.05)
+            yield
+            require(client.poll() is None, "projection lock expired")
+        finally:
+            # EOF closes the transaction even if a test assertion failed.
+            client.stdin.close()
+            try:
+                require(client.wait(timeout=5) == 0, "projection lock client failed")
+            except subprocess.TimeoutExpired:
+                client.kill()
+                raise
+
+
+def exercise_registry_failure(db, fault):
+    database = "agents_replay_" + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases["shared"] = database
+    require_fixture(db, database)
+    role, session = "@TestA", "old-a"
+    actor = api.token("Chat", role)
+    token = str(uuid.uuid4())
+    release = {"product": "Chat", "role": role, "correlationToken": token}
+    register = dict(release, correlationToken=str(uuid.uuid4()), sessionId=session)
+
+    def deregister():
+        status, reply = api.http_result(base, "POST", "/agents/deregister", actor, release)
+        require(status in (500, 503) or (status == 200 and reply["success"] is True),
+                f"unexpected deregister HTTP {status}")
+        return status
+
+    def bindings():
+        return api.http_result(base, "GET", "/agents/session-bindings?product=Chat", db.service)
+
+    with writer(db.args, database, "rust") as base:
+        status, reply = api.http_result(base, "POST", "/agents/register", actor, register)
+        require(status == 200 and reply["success"] is True, "initial register failed")
+        check_bindings(db, base, {"Chat": {role: session}})
+        before = durable(db)
+        (events, commands), _ = before
+        require(len(events) == len(commands) == 1 and register["correlationToken"] in commands,
+                "incomplete registration fixture")
+        # A sequence proves that the operation was attempted even though it rolled back.
+        # These are fixed test-only identifiers, not command-line or service inputs.
+        require_fixture(db, database)
+        operation, table = {"registry": ("INSERT", "registry_events"),
+                            "reservation": ("DELETE", "agent_session_reservations")}[fault]
+        db.psql("shared", f'''BEGIN; SET LOCAL lock_timeout = '2s';
+            CREATE SEQUENCE public.fixture_attempt;
+            CREATE FUNCTION public.fixture_reject() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM nextval('public.fixture_attempt'); RAISE EXCEPTION 'fixture failure'; END; $$;
+            CREATE TRIGGER fixture_refusal BEFORE {operation} ON "ReadModel"."{table}"
+                FOR EACH ROW EXECUTE FUNCTION public.fixture_reject();
+            COMMIT;''')
+        with hold_projection(db, database) if fault == "reservation" else nullcontext():
+            first = deregister()
+            samples = [bindings()]
+            require(db.psql("shared", "SELECT is_called FROM public.fixture_attempt") == "t",
+                    f"{fault} fault was not exercised")
+            saved = durable(db)
+            (journal, log), reservations = saved
+            db.psql("shared", f'''BEGIN; SET LOCAL lock_timeout = '2s';
+                DROP TRIGGER fixture_refusal ON "ReadModel"."{table}";
+                COMMIT;''')
+            samples.append(bindings())
+            retry = deregister()  # same command, same token; no new registration
+            samples.append(bindings())
+        if token not in log:
+            # Atomic rollback is also safe, but must not acknowledge an uncommitted command.
+            require(first != 200 and saved == before and retry == 200, "unexpected rollback or retry")
+            require(samples[-1] in ((503, None), (200, [])), "former binding after successful retry")
+            check_bindings(db, base, {"Chat": {}})
+            journal, log = snapshot(db)
+        else:
+            if fault == "registry":
+                require(journal == events, "failed append changed registry history")
+            else:
+                require(reservations == before[1], "failed release changed reservation")
+            # Both the reservation and the projection can still name the same former
+            # owner. They are NOT evidence of a valid snapshot once release is durable.
+            if any(sample != (503, None) for sample in samples):
+                statuses = "/".join(str(status) for status, _ in samples)
+                former = sum(isinstance(rows, list) and any(row.get("sessionId") == session for row in rows)
+                             for _, rows in samples)
+                reason = (f"{fault}: deregister={first}, retry={retry}, commands={len(log)}, registry={len(journal)}, "
+                          f"bindings={statuses}, former={former}; expected empty HTTP 503 throughout gap")
+                if os.environ.get("GITHUB_ACTIONS") == "true":
+                    print(f"::error title=Agents registry failure::{reason}")
+                raise Rejected(reason)
+            current, reserved = durable(db)
+            require(current == saved[0] and (reserved == reservations or
+                    (fault == "reservation" and not reserved)), "retry changed history or assigned a session")
+        if fault == "reservation" or token not in saved[0][1]:
+            require(journal[:-1] == events and journal[-1]["Payload"]["CorrelationId"] == token,
+                    "missing or duplicate deregistration notification")
+        require({k: v for k, v in log.items() if k != token} == commands and
+                log.get(token, {}).get("CommandName") == "DeregisterSession" and
+                log[token]["Id"] == reply["agentId"], "lost, replaced or duplicated deregistration")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--isolated-runner", action="store_true", required=True)
-    parser.add_argument("--check-restart", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-restart", action="store_true")
+    mode.add_argument("--check-registry-failure", action="store_true")
     for key in ("dotnet", "rust", "pg-bin"):
         parser.add_argument("--" + key, type=lambda s: Path(s).resolve(strict=True), required=key != "dotnet")
     args = parser.parse_args()
-    require(not (args.check_restart and args.dotnet), "restart requires only the Rust build")
-    require(args.check_restart or (args.dotnet and args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll"),
+    rust_only = args.check_restart or args.check_registry_failure
+    require(not (rust_only and args.dotnet), "recovery checks require only the Rust build")
+    require(rust_only or (args.dotnet and args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll"),
             "expected .NET reference build for cutover")
     require(args.rust.is_file() and args.pg_bin.is_dir(), "expected Rust build and PostgreSQL tools")
     args.pg_url = os.environ.get("DTF_TEST_POSTGRES", "")
@@ -344,16 +467,25 @@ def main():
     api.CLIENT = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with tempfile.TemporaryDirectory(prefix="agents-replay-") as temp:
         args.out = Path(temp)
-        db = api.Differential(args)
-        try:
-            if args.check_restart:
-                exercise_restart(db)
-            else:
-                exercise(db)
-        finally:
-            db.cleanup()
+        failures = []
+        for fault in ("registry", "reservation") if args.check_registry_failure else (None,):
+            db = api.Differential(args)
+            try:
+                if fault:
+                    exercise_registry_failure(db, fault)
+                elif args.check_restart:
+                    exercise_restart(db)
+                else:
+                    exercise(db)
+            except Rejected as error:
+                failures.append(str(error))
+            finally:
+                db.cleanup()
+        require(not failures, "\n".join(failures))
     if args.check_restart:
         print("PASS Rust Agents: restart, bindings, reservations, registry, idempotency and cleanup")
+    elif args.check_registry_failure:
+        print("PASS Rust Agents: failed notification and reservation release, live bindings, retry and cleanup")
     else:
         print("PASS Agents shared PostgreSQL: cutover, rollback, replay, product isolation and cleanup")
 
