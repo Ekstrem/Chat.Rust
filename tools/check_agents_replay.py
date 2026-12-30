@@ -4,6 +4,7 @@
 Run only on an isolated runner: the Rust binary listens on all interfaces. No live
 service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
+--check-restart runs a separate Rust-only recovery check with a lagging projection.
 """
 
 import argparse
@@ -16,6 +17,7 @@ import secrets
 import sys
 import tempfile
 import time
+import urllib.request
 import uuid
 
 import compare_agents as api
@@ -23,6 +25,11 @@ import compare_agents as api
 
 class Rejected(Exception):
     pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def require(condition, reason):
@@ -194,27 +201,161 @@ def exercise(db):
     require(not failed, "\n".join(failed))
 
 
+def projection(db):
+    return json.loads(db.psql("shared", '''SELECT coalesce(jsonb_agg(a ORDER BY "Id"), '[]')
+        FROM "ReadModel"."agents" a'''))
+
+
+def wait_projection(db, expected):
+    # Do not assume the API uses this table, or that background recovery is instantaneous.
+    deadline = time.monotonic() + 10
+    while True:
+        rows = projection(db)
+        if (len(rows) == len(expected) and all(r["Product"] == "Chat" for r in rows) and
+                {r["Role"]: (r["State"], r["SessionId"]) for r in rows} == expected):
+            return rows
+        require(time.monotonic() < deadline, "projection did not converge to committed bindings")
+        time.sleep(0.1)
+
+
+def durable(db):
+    return snapshot(db), db.psql("shared", '''SELECT jsonb_agg(r ORDER BY "Product", "Role")
+        FROM "ReadModel"."agent_session_reservations" r''')
+
+
+def require_fixture(db, database):
+    require(db.args.isolated_runner and db.pg_host == "127.0.0.1" and
+            re.fullmatch(r"agents_replay_[0-9a-f]{32}", database) and
+            db.databases == {"shared": database} and db.created_databases == [database],
+            "expected a fresh database owned by this test")
+    require(db.psql("shared", "SELECT current_database()") == database, "wrong fixture database")
+
+
+def restore_early_projection(db, database):
+    # The writer is stopped. Reproduce the persisted cut between command acknowledgement
+    # and projection commit, without relying on process timing or a particular queue/lock.
+    require_fixture(db, database)
+    db.psql("shared", '''BEGIN;
+        SET LOCAL lock_timeout = '2s';
+        UPDATE "ReadModel"."agents" a
+        SET ("State", "SessionId", "RegisteredAt", "Version") =
+            (b."State", b."SessionId", b."RegisteredAt", b."Version")
+        FROM public.fixture_before b
+        WHERE a."Id" = b."Id" AND a."Product" = 'Chat' AND a."Role" IN ('@TestA','@TestB');
+        DELETE FROM "ReadModel"."agents" WHERE "Product" = 'Chat' AND "Role" = '@TestC';
+        DROP TABLE public.fixture_before;
+        COMMIT;''')
+
+
+def ready_bindings(db, base, expected, previous):
+    # A temporarily closed endpoint is not a stale success, nor is it acceptance.
+    deadline = time.monotonic() + 10
+    while True:
+        status, rows = api.http_result(base, "GET", "/agents/session-bindings?product=Chat", db.service)
+        if status != 503:
+            break
+        require(time.monotonic() < deadline, "bindings stayed unavailable after restart")
+        time.sleep(0.1)
+    require(status == 200 and isinstance(rows, list), f"restart bindings HTTP {status}")
+    actual = {(r["product"], r["role"], r["sessionId"]) for r in rows}
+    require(len(actual) == len(rows), "duplicate binding after restart")
+    if actual != expected:
+        reason = (f"bindings HTTP 200 after /hc: former={len(actual & (previous - expected))}, "
+                  f"missing={len(expected - actual)}, unexpected={len(actual - expected)}")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::error title=Agents restart::{reason}")
+        raise Rejected(reason)
+
+
+def exercise_restart(db):
+    database = "agents_replay_" + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases["shared"] = database
+    require_fixture(db, database)
+    prior = {"@TestA": "old-a", "@TestB": "old-b"}
+    final = {"@TestA": "new-a", "@TestC": "first-c"}
+    projected = {role: ("Bound", session) for role, session in final.items()}
+    projected["@TestB"] = ("Unbound", None)
+    expected = {("Chat", role, session) for role, session in final.items()}
+    previous = {("Chat", role, session) for role, session in prior.items()}
+
+    def submit(base, role, session, token):
+        action = "register" if session else "deregister"
+        body = {"product": "Chat", "role": role, "correlationToken": token}
+        if session:
+            body["sessionId"] = session
+        status, reply = api.http_result(base, "POST", f"/agents/{action}", api.token("Chat", role), body)
+        require(status == 200 and reply["success"] is True, f"restart {action} HTTP {status}")
+
+    changes = [(role, final.get(role), str(uuid.uuid4())) for role in ("@TestA", "@TestB", "@TestC")]
+    with writer(db.args, database, "rust") as base:
+        for role, session in prior.items():
+            submit(base, role, session, str(uuid.uuid4()))
+        check_bindings(db, base, {"Chat": prior})
+        before = wait_projection(db, {role: ("Bound", session) for role, session in prior.items()})
+        db.psql("shared", 'CREATE TABLE public.fixture_before AS TABLE "ReadModel"."agents"')
+        for change in changes:
+            submit(base, *change)
+        check_bindings(db, base, {"Chat": final})
+        after = wait_projection(db, projected)
+        saved = durable(db)
+        (events, commands), _ = saved
+        versions = {row["Role"]: (row["Id"], row["Version"]) for row in after}
+        require(len(events) == len(commands) == 5 and all(
+            token in commands and versions[role] == (commands[token]["Id"], commands[token]["Version"])
+            for role, _, token in changes), "incomplete restart fixture")
+        frames = replay(base, db.service, events[1]["Id"])
+        require([(f["correlationId"], f["sessionId"]) for f in frames] ==
+                [(token, session) for _, session, token in changes], "incorrect registry baseline")
+
+    for interrupted in (False, True):
+        if interrupted:
+            restore_early_projection(db, database)
+        require(projection(db) == (before if interrupted else after) and durable(db) == saved,
+                "incorrect pre-restart fixture")
+        with writer(db.args, database, "rust") as base:
+            ready_bindings(db, base, expected, previous)
+            require(wait_projection(db, projected) == after and durable(db) == saved,
+                    "restart diverged from committed state")
+            for change in changes:
+                submit(base, *change)
+            ready_bindings(db, base, expected, previous)
+            require(replay(base, db.service, events[1]["Id"]) == frames, "restart changed registry replay")
+        require(projection(db) == after and durable(db) == saved, "retry changed committed state")
+        print("PASS restart with", "interrupted" if interrupted else "complete", "projection")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--isolated-runner", action="store_true", required=True)
+    parser.add_argument("--check-restart", action="store_true")
     for key in ("dotnet", "rust", "pg-bin"):
-        parser.add_argument("--" + key, type=lambda s: Path(s).resolve(strict=True), required=True)
+        parser.add_argument("--" + key, type=lambda s: Path(s).resolve(strict=True), required=key != "dotnet")
     args = parser.parse_args()
-    require(args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll" and
-            args.rust.is_file() and args.pg_bin.is_dir(), "expected Agents builds and PostgreSQL tools")
+    require(not (args.check_restart and args.dotnet), "restart requires only the Rust build")
+    require(args.check_restart or (args.dotnet and args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll"),
+            "expected .NET reference build for cutover")
+    require(args.rust.is_file() and args.pg_bin.is_dir(), "expected Rust build and PostgreSQL tools")
     args.pg_url = os.environ.get("DTF_TEST_POSTGRES", "")
     require(re.fullmatch(r"postgres(?:ql)?://[A-Za-z0-9_]+:[A-Za-z0-9_-]+@127\.0\.0\.1:[1-9][0-9]{0,4}"
                          r"/postgres(?:\?sslmode=disable)?", args.pg_url), "expected loopback CI PostgreSQL")
     args.pg_port = args.pg_user = None
     api.KEY = secrets.token_hex(32)
+    api.CLIENT = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with tempfile.TemporaryDirectory(prefix="agents-replay-") as temp:
         args.out = Path(temp)
         db = api.Differential(args)
         try:
-            exercise(db)
+            if args.check_restart:
+                exercise_restart(db)
+            else:
+                exercise(db)
         finally:
             db.cleanup()
-    print("PASS Agents shared PostgreSQL: cutover, rollback, replay, product isolation and cleanup")
+    if args.check_restart:
+        print("PASS Rust Agents: restart, bindings, reservations, registry, idempotency and cleanup")
+    else:
+        print("PASS Agents shared PostgreSQL: cutover, rollback, replay, product isolation and cleanup")
 
 
 if __name__ == "__main__":
