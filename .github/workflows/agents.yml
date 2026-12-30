@@ -14,6 +14,8 @@ on:
       - docs/Discovery/Agents/**
       - docs/TEST_CASE_PARITY.md
       - .github/workflows/agents.yml
+      - .github/workflows/native-oci.yml
+      - .github/workflows/publish-oci.yml
   pull_request:
     branches: [main]
     paths:
@@ -24,6 +26,8 @@ on:
       - docs/Discovery/Agents/**
       - docs/TEST_CASE_PARITY.md
       - .github/workflows/agents.yml
+      - .github/workflows/native-oci.yml
+      - .github/workflows/publish-oci.yml
 
 concurrency:
   group: agents-${{ github.ref }}
@@ -37,6 +41,8 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    outputs:
+      dtf_revision: ${{ steps.pin.outputs.dtf_revision }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -55,6 +61,11 @@ jobs:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
           ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
+      - name: Match the test library to both image builds
+        id: pin
+        run: |
+          test "$(git -C DigiTFactory.Rust.Libraries rev-parse HEAD)" = "$DTF_REVISION"
+          echo "dtf_revision=$DTF_REVISION" >> "$GITHUB_OUTPUT"
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
       - uses: dtolnay/rust-toolchain@stable
@@ -95,10 +106,19 @@ jobs:
           --locked -- --ignored --test-threads=1
 
   differential:
-    runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, image]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/services/agents/target
+      PLATFORM: linux/${{ matrix.arch }}
+      ARCHIVE_SHA: ${{ needs.image.outputs.archive_sha }}
+      INDEX_DIGEST: ${{ needs.image.outputs.index_digest }}
     services:
       postgres:
         image: postgres:17-alpine
@@ -112,137 +132,122 @@ jobs:
           --health-interval 2s --health-timeout 2s --health-retries 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.image.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/release
+      - name: Extract the verified native Agents executable without rebuilding
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Agents archive::Failed at shell line $LINENO for $PLATFORM"' ERR
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install --yes skopeo postgresql-client libpq-dev python3-venv
+          skopeo inspect --raw oci-archive:release.oci.tar > verified-index.json
+          test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          verify=(python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --service agents
+                  --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform "$PLATFORM")
+          "${verify[@]}" --out native.json
+          jq -e --slurpfile checked native.json --arg digest "$INDEX_DIGEST" --arg platform "$PLATFORM" '
+            .service == "agents" and .indexDigest == $digest and
+            ([.images[] | select(.platform == $platform) | del(.layoutIndexDigest)] ==
+             [$checked[0] | del(.layoutIndexDigest)])' release.json
+          skopeo copy oci-archive:release.oci.tar "docker-daemon:chat-agents:$GITHUB_SHA"
+          docker image inspect "chat-agents:$GITHUB_SHA" > loaded.json
+          "${verify[@]}" --inspect loaded.json --out checked.json
+          cmp native.json checked.json
+          docker create --pull never --name chat-agents "chat-agents:$GITHUB_SHA"
+          trap 'docker rm -f chat-agents >/dev/null' EXIT
+          docker cp chat-agents:/usr/local/bin/agents-api ./agents-api
+          test -x ./agents-api
+          sha256sum agents-api > agents-api.sha256
+      # Exercise both native binaries. The pinned .NET reference runs on x86-64.
+      - name: Verify live Rust bindings on notification and reservation failures
+        timeout-minutes: 5
+        run: >-
+          python3 -B tools/check_agents_replay.py --isolated-runner --check-registry-failure
+          --rust "$RUNNER_TEMP/release/agents-api"
+          --pg-bin "$(pg_config --bindir)"
+      - name: Verify Rust bindings after an interrupted projection and restart
+        timeout-minutes: 5
+        run: >-
+          python3 -B tools/check_agents_replay.py --isolated-runner --check-restart
+          --rust "$RUNNER_TEMP/release/agents-api"
+          --pg-bin "$(pg_config --bindir)"
       - uses: actions/checkout@v4
+        if: matrix.arch == 'amd64'
         with:
           repository: Ekstrem/Chat
           ref: af970aeb3aaa2ea550213a4a21487460711341fb
           path: dotnet-chat
-      - uses: actions/checkout@v4
-        with:
-          repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REVISION }}
-          path: DigiTFactory.Rust.Libraries
-      - name: Place pinned DTF at workspace-relative path
-        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
+        if: matrix.arch == 'amd64'
         with:
           dotnet-version: 8.0.x
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-      - name: Install PostgreSQL and Python gRPC tools
+      - name: Install Python gRPC tools
+        if: matrix.arch == 'amd64'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql python3-venv
           python3 -m venv .venv
           .venv/bin/pip install grpcio grpcio-tools
       - name: Build .NET Agents
+        if: matrix.arch == 'amd64'
         run: dotnet build dotnet-chat/src/Agents.Api/Agents.Api.csproj --configuration Release
-      - name: Build Rust Agents
-        working-directory: services/agents
-        run: cargo build -p agents-api --locked
       - name: Differential HTTP SSE gRPC acceptance
+        if: matrix.arch == 'amd64'
         run: >-
           .venv/bin/python tools/compare_agents.py
           --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
-          --rust services/agents/target/debug/agents-api
+          --rust "$RUNNER_TEMP/release/agents-api"
           --pg-bin "$(pg_config --bindir)"
           --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
           --pg-port 5432
           --pg-user postgres
           --out artifacts/agents-differential
       - name: Verify registry replay across cutover and rollback on one database
+        if: matrix.arch == 'amd64'
         timeout-minutes: 5
         run: >-
           .venv/bin/python -B tools/check_agents_replay.py --isolated-runner
           --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
-          --rust services/agents/target/debug/agents-api
+          --rust "$RUNNER_TEMP/release/agents-api"
           --pg-bin "$(pg_config --bindir)"
       - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'amd64'
         with:
           name: agents-differential
-          path: artifacts/agents-differential
+          path: artifacts/agents-differential/agents-differential.json
           if-no-files-found: error
-      - name: Verify Rust bindings after an interrupted projection and restart
-        timeout-minutes: 5
-        run: >-
-          .venv/bin/python -B tools/check_agents_replay.py --isolated-runner --check-restart
-          --rust services/agents/target/debug/agents-api
-          --pg-bin "$(pg_config --bindir)"
-      - name: Verify live Rust bindings on notification and reservation failures
-        timeout-minutes: 5
-        run: >-
-          .venv/bin/python -B tools/check_agents_replay.py --isolated-runner --check-registry-failure
-          --rust services/agents/target/debug/agents-api
-          --pg-bin "$(pg_config --bindir)"
+      - name: Bind acceptance to the verified executable and index
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          sha256sum --check agents-api.sha256
+          echo "::notice title=Agents acceptance::$GITHUB_SHA $PLATFORM index=$INDEX_DIGEST executable=$(cut -d' ' -f1 agents-api.sha256)"
 
   image:
-    runs-on: ubuntu-latest
     needs: verify
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REVISION }}
-          path: DigiTFactory.Rust.Libraries
-      - name: Place pinned DTF at workspace-relative path
-        run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
-      - uses: docker/setup-buildx-action@v3
-      - name: Build AMD64 OCI archive
-        run: >-
-          docker buildx build --platform linux/amd64
-          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
-          --file services/agents/Dockerfile
-          --build-arg DTF_LIBS_REV=${{ env.DTF_REVISION }}
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          --output type=oci,dest=artifacts/agents-amd64.oci.tar .
-      - name: Verify OCI manifest and layers
-        run: >-
-          python3 tools/verify_oci_image.py artifacts/agents-amd64.oci.tar
-          --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
-          --out artifacts/oci-receipt.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: agents-amd64-oci
-          path: |
-            artifacts/agents-amd64.oci.tar
-            artifacts/oci-receipt.json
-          if-no-files-found: error
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-oci.yml
+    with:
+      service: agents
+      dtf_revision: ${{ needs.verify.outputs.dtf_revision }}
 
-  # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
   ghcr:
-    runs-on: ubuntu-latest
     needs: [verify, differential, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Short revision
-        id: revision
-        run: echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push agents
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: services/agents/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/ekstrem/agentscommunication/agents:sha-${{ steps.revision.outputs.sha7 }}
-          build-args: |
-            CHAT_RUST_REVISION=${{ github.sha }}
-            DTF_LIBS_REV=${{ env.DTF_REVISION }}
-            DTF_REVISION=${{ env.DTF_REVISION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    uses: ./.github/workflows/publish-oci.yml
+    with:
+      service: agents
+      artifact: ${{ needs.image.outputs.artifact }}
+      archive_sha: ${{ needs.image.outputs.archive_sha }}
+      index_digest: ${{ needs.image.outputs.index_digest }}
