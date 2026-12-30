@@ -6,9 +6,9 @@ on:
       service: {type: string, required: true}
       dtf_revision: {type: string, required: true}
     outputs:
-      artifact: {value: '${{ jobs.pair.outputs.artifact }}'}
-      archive_sha: {value: '${{ jobs.pair.outputs.archive_sha }}'}
-      index_digest: {value: '${{ jobs.pair.outputs.index_digest }}'}
+      artifact: {value: '${{ jobs.readback.outputs.artifact }}'}
+      archive_sha: {value: '${{ jobs.readback.outputs.archive_sha }}'}
+      index_digest: {value: '${{ jobs.readback.outputs.index_digest }}'}
 
 permissions:
   contents: read
@@ -222,16 +222,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - name: Fetch by immutable artifact ID before handing off to another job
+
+  # A same-second lookup in the uploading job can miss the artifact. Require a
+  # fresh runner to find exactly that ID and verify it before exposing outputs.
+  readback:
+    needs: pair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ARTIFACT: ${{ needs.pair.outputs.artifact }}
+      ARCHIVE_SHA: ${{ needs.pair.outputs.archive_sha }}
+      INDEX_DIGEST: ${{ needs.pair.outputs.index_digest }}
+    outputs:
+      artifact: ${{ steps.verified.outputs.artifact }}
+      archive_sha: ${{ steps.verified.outputs.archive_sha }}
+      index_digest: ${{ steps.verified.outputs.index_digest }}
+    steps:
+      - name: Require immutable artifact coordinates
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT" =~ ^[0-9]+$ && "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          sudo apt-get update
+          sudo apt-get install --yes skopeo
+      - name: Fetch by immutable artifact ID from the completed job
         uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ steps.upload.outputs.artifact-id }}
+          artifact-ids: ${{ needs.pair.outputs.artifact }}
           merge-multiple: true
           path: ${{ runner.temp }}/readback
       - name: Check release bytes and report the two native digests
-        env:
-          ARCHIVE_SHA: ${{ steps.transfer.outputs.archive_sha }}
-          INDEX_DIGEST: ${{ steps.transfer.outputs.index_digest }}
+        id: verified
         working-directory: ${{ runner.temp }}/readback
         run: |
           set -euo pipefail
@@ -243,4 +263,5 @@ jobs:
             ([.images[].platform] == ["linux/amd64", "linux/arm64"]) and
             all(.images[]; .chatRustRevision == $sha) and
             ([.images[].manifestDigest] == [$ref[0].manifests[] | select(.platform.os == "linux") | .digest])' release.json
-          echo "::notice title=Verified OCI archive::$SERVICE $GITHUB_SHA index=$INDEX_DIGEST amd64=$(jq -er '.images[0].manifestDigest' release.json) arm64=$(jq -er '.images[1].manifestDigest' release.json)"
+          printf 'artifact=%s\narchive_sha=%s\nindex_digest=%s\n' "$ARTIFACT" "$ARCHIVE_SHA" "$INDEX_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Verified OCI archive::$SERVICE $GITHUB_SHA artifact=$ARTIFACT index=$INDEX_DIGEST amd64=$(jq -er '.images[0].manifestDigest' release.json) arm64=$(jq -er '.images[1].manifestDigest' release.json)"
