@@ -116,7 +116,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
-      PLATFORM: linux/${{ matrix.arch }}
+      # MSBuild imports PLATFORM as its Platform property and changes the DLL output path.
+      OCI_PLATFORM: linux/${{ matrix.arch }}
+      REFERENCE_DLL: dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
       ARCHIVE_SHA: ${{ needs.image.outputs.archive_sha }}
       INDEX_DIGEST: ${{ needs.image.outputs.index_digest }}
     services:
@@ -143,7 +145,7 @@ jobs:
         working-directory: ${{ runner.temp }}/release
         run: |
           set -euo pipefail
-          trap 'echo "::error title=Agents archive::Failed at shell line $LINENO for $PLATFORM"' ERR
+          trap 'echo "::error title=Agents archive::Failed at shell line $LINENO for $OCI_PLATFORM"' ERR
           [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
           sudo apt-get update
@@ -151,9 +153,9 @@ jobs:
           skopeo inspect --raw oci-archive:release.oci.tar > verified-index.json
           test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
           verify=(python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --service agents
-                  --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform "$PLATFORM")
+                  --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform "$OCI_PLATFORM")
           "${verify[@]}" --out native.json
-          jq -e --slurpfile checked native.json --arg digest "$INDEX_DIGEST" --arg platform "$PLATFORM" '
+          jq -e --slurpfile checked native.json --arg digest "$INDEX_DIGEST" --arg platform "$OCI_PLATFORM" '
             .service == "agents" and .indexDigest == $digest and
             ([.images[] | select(.platform == $platform) | del(.layoutIndexDigest)] ==
              [$checked[0] | del(.layoutIndexDigest)])' release.json
@@ -197,13 +199,16 @@ jobs:
           .venv/bin/pip install grpcio grpcio-tools
       - name: Build .NET Agents
         if: matrix.arch == 'amd64'
-        run: dotnet build dotnet-chat/src/Agents.Api/Agents.Api.csproj --configuration Release
+        run: |
+          set -euo pipefail
+          dotnet build dotnet-chat/src/Agents.Api/Agents.Api.csproj --configuration Release
+          test -s "$REFERENCE_DLL" || { echo '::error title=Agents reference::Missing Release DLL'; exit 1; }
       - name: Differential HTTP SSE gRPC acceptance
         if: matrix.arch == 'amd64'
         id: parity
         run: >-
           .venv/bin/python tools/compare_agents.py
-          --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
+          --dotnet "$REFERENCE_DLL"
           --rust "$RUNNER_TEMP/release/agents-api"
           --pg-bin "$(pg_config --bindir)"
           --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
@@ -217,7 +222,7 @@ jobs:
         timeout-minutes: 5
         run: >-
           .venv/bin/python -B tools/check_agents_replay.py --isolated-runner
-          --dotnet dotnet-chat/src/Agents.Api/bin/Release/net8.0/Agents.Api.dll
+          --dotnet "$REFERENCE_DLL"
           --rust "$RUNNER_TEMP/release/agents-api"
           --pg-bin "$(pg_config --bindir)"
       - uses: actions/upload-artifact@v4
@@ -231,7 +236,7 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check agents-api.sha256
-          echo "::notice title=Agents acceptance::$GITHUB_SHA $PLATFORM index=$INDEX_DIGEST executable=$(cut -d' ' -f1 agents-api.sha256)"
+          echo "::notice title=Agents acceptance::$GITHUB_SHA $OCI_PLATFORM index=$INDEX_DIGEST executable=$(cut -d' ' -f1 agents-api.sha256)"
 
   image:
     needs: verify
