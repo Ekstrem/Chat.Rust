@@ -168,6 +168,26 @@ jobs:
           docker cp chat-agents:/usr/local/bin/agents-api ./agents-api
           test -x ./agents-api
           sha256sum agents-api > agents-api.sha256
+      - name: Rehearse the standalone Agents ARM64 transfer without registry writes
+        if: matrix.arch == 'arm64'
+        working-directory: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          trap 'echo "::error title=Agents ARM64 transfer::Failed at shell line $LINENO"' ERR
+          child=$(jq -er '.manifestDigest' native.json)
+          config=$(jq -er '.configDigest' native.json)
+          jq -e --arg d "$child" '[.manifests[] | select(.platform.os == "linux" and
+            .platform.architecture == "arm64") | .digest] == [$d]' verified-index.json
+          skopeo copy --multi-arch=system --preserve-digests oci-archive:release.oci.tar oci:stand:agents
+          skopeo inspect --raw oci:stand:agents > stand-child.json
+          test "sha256:$(sha256sum stand-child.json | cut -d' ' -f1)" = "$child"
+          jq -e --arg config "$config" '.config.digest == $config' stand-child.json
+          jq -er '.config.digest, .layers[].digest' stand-child.json > stand-digests
+          while IFS= read -r digest; do
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "${digest#sha256:}" "stand/blobs/sha256/${digest#sha256:}" | sha256sum --check
+          done < stand-digests
+          echo "::notice title=Agents ARM64 transfer::$GITHUB_SHA index=$INDEX_DIGEST arm64=$child config=$config"
       # Exercise both native binaries. The pinned .NET reference runs on x86-64.
       - name: Verify live Rust bindings on notification and reservation failures
         timeout-minutes: 5

@@ -13,6 +13,9 @@ import tarfile
 
 INDEX = "application/vnd.oci.image.index.v1+json"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+CONFIG = "application/vnd.oci.image.config.v1+json"
+LAYER = "application/vnd.oci.image.layer.v1.tar"
+MIRROR_JSON_LIMIT = 8 * 1024**2
 SERVICES = ("messages", "agents", "access-control", "board")
 
 
@@ -29,15 +32,34 @@ def platform_of(obj):
     return f"{obj.get('os')}/{obj.get('architecture')}"
 
 
+def unique_fields(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs), "duplicate image field")
+    return obj
+
+
+def mirror_descriptor(desc, media_types, limit):
+    # The stand copies one executable child, never an attestation or external layer.
+    require(desc["mediaType"] in media_types and type(desc["size"]) is int and 0 < desc["size"] <= limit and
+            "urls" not in desc and "artifactType" not in desc and
+            desc.get("annotations", {}).get("vnd.docker.reference.type") != "attestation-manifest",
+            "incompatible mirror descriptor")
+
+
+def diff_ids(cfg, layer_count):
+    layers = cfg["rootfs"]["diff_ids"]
+    require(isinstance(layers, list) and len(layers) == layer_count and
+            all(re.fullmatch(r"sha256:[0-9a-f]{64}", d) for d in layers), "invalid OCI diff IDs")
+    return layers
+
+
 def check_loaded(path, cfg, layer_count):
     # Skopeo can convert the manifest to Docker format. Compare the ordered
     # uncompressed layers and runtime settings, not the daemon's manifest ID.
     images = json.loads(path.read_bytes())
     require(isinstance(images, list) and len(images) == 1, "expected one daemon image")
     image = images[0]
-    layers = cfg["rootfs"]["diff_ids"]
-    require(isinstance(layers, list) and len(layers) == layer_count and
-            all(re.fullmatch(r"sha256:[0-9a-f]{64}", d) for d in layers), "invalid OCI diff IDs")
+    layers = diff_ids(cfg, layer_count)
     mismatches, defaults = [], []
     if image.get("Os") != cfg["os"] or image.get("Architecture") != cfg["architecture"]:
         mismatches.append("platform")
@@ -79,7 +101,9 @@ class Export:
         with self.archive.extractfile(self.files[name]) as stream:
             return stream.read()
 
-    def blob(self, descriptor, *, parse=True):
+    def blob(self, descriptor, *, parse=True, mirror_type=None):
+        if mirror_type:
+            mirror_descriptor(descriptor, (mirror_type,), MIRROR_JSON_LIMIT)
         sha = descriptor["digest"]
         require(re.fullmatch(r"sha256:[0-9a-f]{64}", sha) and not descriptor.get("urls"), "invalid blob reference")
         name = "blobs/sha256/" + sha[7:]
@@ -90,7 +114,7 @@ class Export:
                 require(hashlib.file_digest(stream, "sha256").hexdigest() == sha[7:], "blob digest mismatch")
             self.checked.add(name)
         if parse:
-            return json.loads(self.read(name))
+            return json.loads(self.read(name), object_pairs_hook=unique_fields if mirror_type else None)
 
     def manifests(self, index, depth=0):
         require(depth <= 4 and index["schemaVersion"] == 2, "unsupported index")
@@ -103,12 +127,13 @@ class Export:
 
     def verify(self, platform, args, *, native=False):
         entries = list(self.manifests(json.loads(self.top)))
+        mirror = args.service == "agents"
         matches = []
         for desc in entries:
             if desc.get("platform") and platform_of(desc["platform"]) != platform:
                 continue
-            manifest = self.blob(desc)
-            cfg = self.blob(manifest["config"])
+            manifest = self.blob(desc, mirror_type=MANIFEST if mirror else None)
+            cfg = self.blob(manifest["config"], mirror_type=CONFIG if mirror else None)
             if platform_of(cfg) == platform:
                 matches.append((desc, manifest, cfg))
         require(len(matches) == 1, f"expected exactly one {platform} image")
@@ -120,7 +145,14 @@ class Export:
             require(labels.get("io.digitfactory.chat.service") == args.service, "service mismatch")
             require(cfg["config"]["Entrypoint"][0].split("/")[-1] == args.service + "-api", "entrypoint mismatch")
         require(manifest["schemaVersion"] == 2 and manifest["layers"], "empty image")
+        if mirror:
+            require(manifest.get("mediaType") == MANIFEST and not {"artifactType", "subject"}.intersection(manifest)
+                    and isinstance(manifest["layers"], list) and cfg["rootfs"].get("type") == "layers",
+                    "incompatible mirror image")
+            diff_ids(cfg, len(manifest["layers"]))
         for layer in manifest["layers"]:
+            if mirror:
+                mirror_descriptor(layer, (LAYER, LAYER + "+gzip", LAYER + "+zstd"), 2 * 1024**3)
             self.blob(layer, parse=False)
         if args.inspect:
             check_loaded(args.inspect, cfg, len(manifest["layers"]))
@@ -169,6 +201,8 @@ def pair(amd, arm, args):
         manifests.extend(entries)
         receipts.append(receipt)
     index = encode({"schemaVersion": 2, "mediaType": INDEX, "manifests": manifests})
+    if args.service == "agents":
+        require(len(index) <= MIRROR_JSON_LIMIT, "mirror index too large")
     ref = {"mediaType": INDEX, "digest": digest(index), "size": len(index)}
     # Recreate only the index and tar headers, never extract input paths or re-encode layers.
     with tarfile.open(args.release, "x", format=tarfile.USTAR_FORMAT) as out:
