@@ -6,6 +6,7 @@ service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
 --check-restart runs a separate Rust-only recovery check with a lagging projection.
 --check-registry-failure checks live bindings on notification and reservation failures.
+--check-history checks cold starts against intact and inconsistent disposable histories.
 """
 
 import argparse
@@ -445,16 +446,83 @@ def exercise_registry_failure(db, fault):
                 log[token]["Id"] == reply["agentId"], "lost, replaced or duplicated deregistration")
 
 
+def exercise_history(db, case):
+    # Each fault gets a new database. Never reconstruct events or fix a failed case.
+    database = 'agents_replay_' + uuid.uuid4().hex
+    db.create_database(database)
+    db.databases['shared'] = database
+    require_fixture(db, database)
+    writes = [('A', 'a'), ('B', 'b'), ('C', 'c'), ('D', 'd'), ('A', 'new-a'), ('B', None), ('E', 'e')]
+    current, tokens = {}, []
+    with writer(db.args, database, db.args.check_history) as base:
+        for suffix, session in writes:
+            role = '@Fixture' + suffix
+            tokens.append(str(uuid.uuid4()))
+            body = dict(product='Chat', role=role, correlationToken=tokens[-1])
+            action = 'register' if session else 'deregister'
+            if session:
+                body['sessionId'] = session
+                current[role] = session
+            else:
+                del current[role]
+            status, result = api.http_result(base, 'POST', '/agents/' + action, api.token('Chat', role), body)
+            require(status == 200 and result['success'] is True, 'failed to seed history')
+            check_bindings(db, base, {'Chat': current})
+        model = {role: ('Bound', session) for role, session in current.items()}
+        model['@FixtureB'] = ('Unbound', None)
+        rows = wait_projection(db, model)
+        saved = durable(db)
+        (events, commands), _ = saved
+        require(set(commands) == set(tokens) and [e['Sequence'] for e in events] == list(range(1, 8)),
+                'unexpected fixture history')
+        cursor = events[2]['Id']
+        frames = replay(base, db.service, cursor)
+        require([e['correlationId'] for e in frames] == tokens[3:], 'incorrect seed replay')
+
+    require_fixture(db, database)
+    require((projection(db), durable(db)) == (rows, saved), 'writer changed the baseline on exit')
+    if case in ('missing', 'combined'):
+        db.psql('shared', '''DELETE FROM "ReadModel"."agents" WHERE "Role" IN ('@FixtureA','@FixtureB')''')
+    if case in ('empty', 'empty-gap'):
+        db.psql('shared', 'DELETE FROM "ReadModel"."agents"')
+    if case in ('root', 'combined'):
+        db.psql('shared', '''UPDATE "ReadModel"."agents" SET "Role"='@FixtureC:wrong' WHERE "Role"='@FixtureC' ''')
+    if case in ('gap', 'combined', 'empty-gap'):
+        # A first registration, a rebind and a release, strictly between two valid cursors.
+        db.psql('shared', 'DELETE FROM "ReadModel"."registry_events" WHERE "Sequence" BETWEEN 4 AND 6')
+    before = projection(db), durable(db)
+    require(len(before[0]) == {'missing': 3, 'combined': 3, 'empty': 0, 'empty-gap': 0}.get(case, 5) and
+            any(row['Role'] == '@FixtureC:wrong' for row in before[0]) == (case in ('root', 'combined')) and
+            before[1][0][0] == (events[:3] + events[6:] if case in ('gap', 'combined', 'empty-gap') else events) and
+            before[1][0][1] == commands and before[1][1] == saved[1], 'fault injection did not match case')
+    for _ in range(2):
+        if case in ('missing', 'empty'):
+            with writer(db.args, database, 'rust') as base:
+                ready_bindings(db, base, {('Chat', r, s) for r, s in current.items()}, set())
+                require(replay(base, db.service, cursor) == frames, 'changed replay after projection recovery')
+            require((projection(db), durable(db)) == (rows, saved), 'recovered data differ from seed')
+        else:
+            try:
+                with writer(db.args, database, 'rust'):
+                    raise Rejected('inconsistent fixture became ready')
+            except RuntimeError as error:
+                require(str(error) == 'rust exited early with code 1' and
+                        b'Agents startup: inconsistent history' in (db.out / 'rust.log').read_bytes(),
+                        'unexpected startup error, not a history refusal')
+            require((projection(db), durable(db)) == before, 'failed start changed data')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--isolated-runner", action="store_true", required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check-restart", action="store_true")
     mode.add_argument("--check-registry-failure", action="store_true")
+    mode.add_argument("--check-history", choices=('rust', 'dotnet'), help='seed writer for disposable startup cases')
     for key in ("dotnet", "rust", "pg-bin"):
         parser.add_argument("--" + key, type=lambda s: Path(s).resolve(strict=True), required=key != "dotnet")
     args = parser.parse_args()
-    rust_only = args.check_restart or args.check_registry_failure
+    rust_only = args.check_restart or args.check_registry_failure or args.check_history == 'rust'
     require(not (rust_only and args.dotnet), "recovery checks require only the Rust build")
     require(rust_only or (args.dotnet and args.dotnet.is_file() and args.dotnet.name == "Agents.Api.dll"),
             "expected .NET reference build for cutover")
@@ -468,21 +536,33 @@ def main():
     with tempfile.TemporaryDirectory(prefix="agents-replay-") as temp:
         args.out = Path(temp)
         failures = []
-        for fault in ("registry", "reservation") if args.check_registry_failure else (None,):
+        cases = ("registry", "reservation") if args.check_registry_failure else (None,)
+        if args.check_history:
+            cases = ('missing', 'empty', 'gap', 'root', 'combined', 'empty-gap')
+        for fault in cases:
             db = api.Differential(args)
             try:
-                if fault:
+                if args.check_history:
+                    exercise_history(db, fault)
+                elif fault:
                     exercise_registry_failure(db, fault)
                 elif args.check_restart:
                     exercise_restart(db)
                 else:
                     exercise(db)
             except Rejected as error:
+                if args.check_history and os.environ.get('GITHUB_ACTIONS') == 'true':
+                    print(f'::error title=Agents history::rejected case={fault}')
                 failures.append(str(error))
             finally:
                 db.cleanup()
         require(not failures, "\n".join(failures))
-    if args.check_restart:
+    if args.check_history:
+        summary = f'seed={args.check_history}, 4 recoveries with identical replay, 8 refusals without partial changes'
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            print('::notice title=Agents history::' + summary)
+        print('PASS Agents history: ' + summary)
+    elif args.check_restart:
         print("PASS Rust Agents: restart, bindings, reservations, registry, idempotency and cleanup")
     elif args.check_registry_failure:
         print("PASS Rust Agents: failed notification and reservation release, live bindings, retry and cleanup")
