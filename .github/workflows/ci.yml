@@ -173,21 +173,17 @@ jobs:
           sudo apt-get install --yes skopeo postgresql-client
           skopeo inspect --raw oci-archive:release.oci.tar > verified-index.json
           test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
-          python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --service messages \
-            --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform linux/amd64 --out amd64.json
+          verify=(python3 -I "$GITHUB_WORKSPACE/tools/verify_oci_image.py" release.oci.tar --service messages
+                  --revision "$GITHUB_SHA" --dtf-revision "$DTF_REVISION" --platform linux/amd64)
+          "${verify[@]}" --out amd64.json
           jq -e --slurpfile checked amd64.json --arg digest "$INDEX_DIGEST" '
             .service == "messages" and .indexDigest == $digest and
             ([.images[] | select(.platform == "linux/amd64") | del(.layoutIndexDigest)] ==
              [$checked[0] | del(.layoutIndexDigest)])' release.json
           skopeo copy oci-archive:release.oci.tar "docker-daemon:chat-rust:$GITHUB_SHA"
-          config=$(jq -er .configDigest amd64.json)
-          tar -xOf release.oci.tar "blobs/sha256/${config#sha256:}" > config.json
-          printf '%s  config.json\n' "${config#sha256:}" | sha256sum --check
-          docker image inspect "chat-rust:$GITHUB_SHA" | jq -e --slurpfile cfg config.json '
-            .[0] as $i | $cfg[0] as $c | length == 1 and ($cfg|length) == 1 and
-            $i.Os == $c.os and $i.Architecture == $c.architecture and
-            ($c.rootfs.diff_ids|length) > 0 and $i.RootFS.Layers == $c.rootfs.diff_ids and
-            all(("Entrypoint","Cmd","User","Env","WorkingDir","Labels"); . as $k | $i.Config[$k] == $c.config[$k])'
+          docker image inspect "chat-rust:$GITHUB_SHA" > loaded.json
+          "${verify[@]}" --inspect loaded.json --out checked.json
+          cmp amd64.json checked.json
           docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false "chat-rust:$GITHUB_SHA"
           trap 'docker rm -f chat-rust >/dev/null' EXIT
           curl --retry 20 --retry-all-errors --retry-delay 1 --max-time 3 --fail --silent --show-error http://127.0.0.1:18080/health
