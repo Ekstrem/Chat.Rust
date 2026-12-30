@@ -1,6 +1,7 @@
 //! AccessControl event mapping, replay and projection support.
 
 mod event_serializer;
+pub mod legacy_grants;
 mod postgres_event_store;
 mod postgres_projection;
 mod postgres_read;

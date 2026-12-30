@@ -29,7 +29,7 @@ pub struct AgentAccessReadModel {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessTargetReadModel {
     pub target: String,
     pub granted_at: i64,
@@ -40,7 +40,7 @@ pub struct AccessTargetReadModel {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThrottleReadModel {
     pub max_per_hour: i32,
     pub max_per_window: i32,

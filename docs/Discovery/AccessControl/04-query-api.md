@@ -9,6 +9,12 @@
 
 Verdict query принимает `product`, `role`, `target`, optional `topicKind`, `topicId`, `topicProduct`, `currentHourCount`, `currentWindowCount`, `now`. В HTTP baseline caller задаёт counters/now; Messages их не передаёт. В gRPC эти поля разрешены только доверенному machine caller.
 
+## Время проверки в Rust (D-09)
+
+Для HTTP и gRPC `can-read`/`can-write` общий обработчик после чтения MV берёт `now = max(server_unix_ms, input.now)`. Пропуск, ноль, отрицательное или устаревшее значение не продлевают grant или делегацию. В proto3 пропуск `int64 now` эквивалентен нулю. При `now == ExpiresAt` право уже истекло.
+
+Будущее `now` может ужесточить решение, но не превратить текущий отказ в разрешение. Если на будущем времени получен allow, обработчик проверяет тот же снимок MV с серверным временем и сохраняет текущий deny вместе с причиной и `escalationRole`. Иначе после истечения точного grant с исчерпанным лимитом можно было бы получить доступ по более долгому product grant или делегации. Чистый evaluator и входные счётчики не изменены.
+
 ## Verdict rules
 
 - Невалидный target → deny. Same-product allow до grant/throttle; LM↔LM allow; LM read product-feed allow.

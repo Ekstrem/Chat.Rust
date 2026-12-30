@@ -88,7 +88,8 @@ impl PostgresAccessControlStore {
 
     pub async fn migrate(&self) -> Result<(), RepositoryError> {
         self.event_store.run_migrations().await?;
-        self.read_store.migrate().await
+        self.read_store.migrate().await?;
+        crate::legacy_grants::verify_projections(self).await
     }
 
     pub fn event_store(&self) -> &PostgresEventStore<AccessControl> {

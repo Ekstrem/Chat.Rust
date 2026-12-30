@@ -22,7 +22,7 @@ Audit создаётся только для `DelegateTopic` и `RevokeDelegatio
 - `existing.Version >= event.Version` пропускает повтор, но сам по себе не лечит out-of-order/gap.
 - Ошибки async projection логируются/проглатываются; command success не означает MV fresh.
 - Если agent_access новый, а audit-only потерян, ранний skip не восстанавливает audit; нужен отдельный Rust recovery test.
-- `GrantExpiry` добавляет expiresAt только в ReadModel, не меняя Event Store. Migrated MV и clean replay сравниваются через определённую нормализацию, не обязательную побайтовость.
+- Раньше `GrantExpiry` добавлял истёкший срок только в ReadModel. Теперь `0002` ничего не раздаёт: [разовый перенос девяти разрешений](legacy-grants.md) добавляет событие и проекцию атомарно до старта. При запуске актуальная проекция исправленного субъекта должна совпасть с воспроизведением всей его истории, включая последующие отзывы.
 - Деструктивный `GrantExpiry.Down` и EF Down общих Event Store таблиц для rollback не использовать.
 
 ## Обязательные Rust suites
