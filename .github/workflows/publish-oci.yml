@@ -26,7 +26,8 @@ jobs:
       - name: Require exact output from the current run
         run: |
           set -euo pipefail
-          [[ "$SERVICE" =~ ^(agents|access-control|board|messages)$ && "$ARTIFACT" =~ ^[0-9]+$ ]]
+          [[ "$SERVICE" =~ ^(agents|access-control|board|messages)$ && "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
           [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
       - uses: actions/download-artifact@v4
         with:
@@ -58,3 +59,7 @@ jobs:
           skopeo inspect --raw "docker://$repo@$INDEX_DIGEST" | cmp - verified-index.json
           skopeo inspect --raw "docker://$tag" | cmp - verified-index.json
           echo "Verified $repo@$INDEX_DIGEST from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # A copy is not a BuildKit push. Bind the readbacks to this exact
+          # Actions attempt and the artifact already checked by image / readback.
+          printf '::notice title=Chat OCI publication v1::sha=%s run=%s attempt=%s artifact=%s tag=%s index=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT" "$tag" "$INDEX_DIGEST"
