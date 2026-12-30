@@ -2,7 +2,7 @@ name: Chat.Rust CI
 
 on:
   push:
-    branches: [main, dev*, mrd/rust-microservices-migration]
+    branches: [main, dev*, mrd/rust-microservices-migration, do/verify-native-oci]
   pull_request:
     branches: [main]
 

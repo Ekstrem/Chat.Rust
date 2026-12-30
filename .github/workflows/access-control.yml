@@ -2,7 +2,7 @@ name: AccessControl CI
 
 on:
   push:
-    branches: [main, mrd/rust-microservices-migration]
+    branches: [main, mrd/rust-microservices-migration, do/verify-native-oci]
     paths:
       - services/access-control/**
       - tools/compare_access_control.py
