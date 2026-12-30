@@ -60,16 +60,16 @@ jobs:
         working-directory: DigiTFactory.Rust.Libraries
         run: cargo test -p dtf-readrepo-postgres --test postgres --locked -- --ignored
       - name: PostgreSQL Chat lifecycle and .NET compatibility
-        run: cargo test -p chat-tests --test postgres_lifecycle --test dotnet_event_store_compat --locked -- --ignored
+        run: cargo test -p messages-tests --test postgres_lifecycle --test dotnet_event_store_compat --locked -- --ignored
       - name: PostgreSQL HTTP API integration
-        run: cargo test -p chat-api --test http_api --locked -- --ignored
+        run: cargo test -p messages-api --test http_api --locked -- --ignored
       - name: PostgreSQL Chat migration and projection parity
         run: >-
-          cargo test -p chat-tests --test projection_order --test inbox_cursor
+          cargo test -p messages-tests --test projection_order --test inbox_cursor
           --test migrations --test projection_parity --locked -- --ignored --test-threads=1
       - name: PostgreSQL Messages parity suites
         run: >-
-          cargo test -p chat-api --test scan_secrets --test notifications
+          cargo test -p messages-api --test scan_secrets --test notifications
           --test text_integrity --test correlation --test auth_parity
           --test projection_parity --test budget_auth --test budget_cqrs
           --test metrics_parity
@@ -80,7 +80,7 @@ jobs:
           python3 tools/with_cqrs_postgres.py --pg-bin "$(pg_config --bindir)"
           --work-dir "$RUNNER_TEMP/chat-cqrs-pg" --command-port 56441
           --read-port 56442 --query-port 56443 --
-          cargo test -p chat-api --test replica_query --locked -- --ignored --test-threads=1
+          cargo test -p messages-api --test replica_query --locked -- --ignored --test-threads=1
 
   docker:
     runs-on: ubuntu-latest
@@ -149,7 +149,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push chat-messages
+      - name: Build and push messages
         uses: docker/build-push-action@v6
         with:
           context: .

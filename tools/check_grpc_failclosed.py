@@ -33,7 +33,7 @@ def run(args):
     output.mkdir(exist_ok=False, parents=True)
     generated = output / "generated"
     generated.mkdir()
-    proto = Path(__file__).resolve().parents[1] / "crates/chat-storage/proto/access-verdict-v1.proto"
+    proto = Path(__file__).resolve().parents[1] / "crates/messages-storage/proto/access-verdict-v1.proto"
     # Python generator requires an identifier-safe basename. Copy unchanged bytes.
     wire = generated / "access_verdict_v1.proto"
     wire.write_bytes(proto.read_bytes())

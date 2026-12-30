@@ -2,7 +2,7 @@
 # {env}-плейсхолдеры НЕ поддерживаются render-apps: только literal-имена и короткий DNS (same namespace).
 # Специфика (ADR-0007 §3.1 «дырки», passthrough включён в conveyor 28.12): Recreate + длинный startupProbe
 # (replay DTF), 4 подключения (2 БД, JWT, сервисный токен AccessControl), prod external IP/port.
-name: chat-messages
+name: messages
 kind: http
 display: Chat Messages (Rust)
 build: { dockerfile: Dockerfile, context: "../.." }
@@ -27,9 +27,9 @@ env:
   CHAT_LISTEN_ADDR: 0.0.0.0:8080
   CHAT_ACCESS_CONTROL_TRANSPORT: http
   CHAT_SSE_HEARTBEAT_MS: "15000"
-  Services__AccessControl: http://chat-accesscontrol:8092/
+  Services__AccessControl: http://access-control:8092/
 metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
-labels: { service: chat-messages, job: chat }
+labels: { service: messages, job: agents-communication }
 links: { repo: Ekstrem/Chat.Rust }
 raw:
   - |

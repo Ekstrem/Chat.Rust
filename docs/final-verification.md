@@ -38,7 +38,7 @@ the existing server and its configuration were not changed.
 - `NetKafkaGolden` asserts non-empty payload for both .NET transports.
 - `produce_dotnet_envelope` writes the envelope in Rust; the actual .NET Kafka deserializer
   accepts it and preserves aggregate ID and VO payload.
-- The .NET fixture is also restored into concrete Chat Rust types in `chat-tests`.
+- The .NET fixture is also restored into concrete Chat Rust types in `messages-tests`.
 
 ## `edm-rust`
 

@@ -29,10 +29,10 @@ impl AgentsMetrics {
     pub fn new() -> Result<Self, prometheus::Error> {
         let registry = Registry::new();
         let info = IntGauge::with_opts(
-            Opts::new("chat_service_info", "Agents service identity")
+            Opts::new("agents_service_info", "Agents service identity")
                 .const_label("otel_scope_name", "Chat.Service")
-                .const_label("service", "chat-agents")
-                .const_label("service_name", "chat-agents"),
+                .const_label("service", "agents")
+                .const_label("service_name", "agents"),
         )?;
         info.set(1);
         registry.register(Box::new(info))?;

@@ -4,17 +4,17 @@
 
 - **.NET baseline:** `Chat@af970aeb3aaa2ea550213a4a21487460711341fb`, все тестовые `.cs` в `src/Chat.ApiTests` и `src/Chat.IntegrationTests`; factories, harnesses, logger/repository stubs, helpers и `obj` не содержат test cases и не включены. Рабочие копии тестов не отличаются от pinned commit (`git diff --name-only af970ae -- ...` пуст).
 - **Фактический .NET run:** [baseline-results.json](golden/baseline-results.json) фиксирует **Chat.ApiTests 47/47 PASS** и **Chat.IntegrationTests 101/101 PostgreSQL PASS** через direct reflection xUnit runner с исходными Release assembly locations/content roots. Это baseline .NET, не Rust receipt.
-- **Rust snapshot:** базовый `a7ab61688ee785a18fdf5e81e0552f082d9069ef` плюс текущие изменения рабочего дерева; scan-secrets пересмотрен по фактическим новым файлам `crates/chat-application/src/scan_secrets.rs` и `crates/chat-api/tests/scan_secrets.rs`. Просмотрены `crates/chat-api/tests/*`, `crates/chat-tests/tests/*`, `crates/chat-domain*/tests/*`; из `services/access-control` и `services/agents` использованы только tests, относящиеся к сценариям совмещённого legacy-хоста. Unit tests из `src` вне указанного scope не повышают статус, **кроме явно добавленных последующими уточнениями lead** notification tests в `chat-storage/src/integration_log.rs`, command tests в `chat-domain-services/src/bus_adapter.rs` и `chat-application/src/commands.rs`, а также двух metrics tests в `chat-api/src/metrics.rs`.
+- **Rust snapshot:** базовый `a7ab61688ee785a18fdf5e81e0552f082d9069ef` плюс текущие изменения рабочего дерева; scan-secrets пересмотрен по фактическим новым файлам `crates/messages-application/src/scan_secrets.rs` и `crates/messages-api/tests/scan_secrets.rs`. Просмотрены `crates/messages-api/tests/*`, `crates/messages-tests/tests/*`, `crates/messages-domain*/tests/*`; из `services/access-control` и `services/agents` использованы только tests, относящиеся к сценариям совмещённого legacy-хоста. Unit tests из `src` вне указанного scope не повышают статус, **кроме явно добавленных последующими уточнениями lead** notification tests в `messages-storage/src/integration_log.rs`, command tests в `messages-domain-services/src/bus_adapter.rs` и `messages-application/src/commands.rs`, а также двух metrics tests в `messages-api/src/metrics.rs`.
 - **Исходный audit не запускал тесты; последующие execution bullets фиксируют отдельные фактические runs.** `Mapped` означает source/assertion mapping, а не PASS. `†` означает, что Rust test имеет `#[ignore]` и требует явного PostgreSQL/fixture run; само наличие такого test definition не является execution evidence.
 - **Scan-secrets execution:** [scan-secrets-results.json](golden/scan-secrets-results.json) фиксирует **4/4 PostgreSQL suites PASS, failed=0**. Это переданный receipt фактического run, а не rerun данного audit; полнота каждого .NET case ниже проверена отдельно по assertions и не принята из summary `dotnetCasesCovered=19` без проверки.
 - **Migrations execution:** [migration-results.json](golden/migration-results.json) фиксирует **Messages 3/3 + AccessControl 1/1 PostgreSQL suites PASS, failed=0** после legacy-seeded data migrations. Это переданный receipt фактического run, а не rerun данного audit; каждый из пяти .NET cases сопоставлен ниже по фактическим assertions.
 - **Notifications execution:** [notification-results.json](golden/notification-results.json) фиксирует **storage unit hub+translation PASS, notifications PostgreSQL 3/3 PASS (включая 61-second stream), budget recovery 4/4 PASS** и `byteEquivalentPayload=true`. Это переданный receipt фактического run, а не rerun данного audit; каждый из шести новых mappings проверен по исходному коду assertions.
 - **Text integrity + correlation-token execution:** фактический explicit targeted PostgreSQL run `text_integrity.rs` + `correlation.rs` — **10/10 PASS** (`text_integrity` 7/7, `correlation` 3/3, failed=0, 0 ignored после `--ignored`). Каждый test создал unique DB через `DTF_TEST_POSTGRES`. Это execution evidence только для двух обновлённых ниже групп, не для Transport/Metrics/других suites.
-- **Projection/query/replay execution:** фактический targeted run новых `projection_parity` targets дал **in-memory/API 12/12 PASS** и на свежей disposable PostgreSQL БД **chat-tests 15/15 + chat-api 4/4 PASS, failed=0** через `--ignored --test-threads=1`; повторный final run также зелёный, временные БД удалены. Targeted clippy `-D warnings` и fmt обоих новых test files PASS. Это execution evidence для 25 mappings ниже, а не доказательство других групп или полного workspace fmt.
+- **Projection/query/replay execution:** фактический targeted run новых `projection_parity` targets дал **in-memory/API 12/12 PASS** и на свежей disposable PostgreSQL БД **messages-tests 15/15 + messages-api 4/4 PASS, failed=0** через `--ignored --test-threads=1`; повторный final run также зелёный, временные БД удалены. Targeted clippy `-D warnings` и fmt обоих новых test files PASS. Это execution evidence для 25 mappings ниже, а не доказательство других групп или полного workspace fmt.
 - **Legacy authorization execution:** переданный lead receipt после исправления трёх найденных production-дефектов фиксирует **`api:auth_parity` 5/5 PostgreSQL PASS, `ac:auth_parity` 5/5 PostgreSQL PASS и `agents:auth_parity::legacy_session_duplicates_are_deduplicated_before_unique_index` 1/1 PostgreSQL PASS**. Это фактические повторные прогоны lead, не rerun данного audit; assertions всех 28 scoped cases ниже сопоставлены отдельно.
-- **Commands/idempotency execution:** переданный lead receipt после усиления assertions фиксирует **`tests:full` 5/5 PASS, `tests:pg` 1/1 PostgreSQL PASS, `chat-application` lib 2/2 PASS** и green BusAdapter warning test. Это фактические прогоны lead, не rerun данного audit; все семь mappings ниже проверены по фактическим original-id, per-token, UNIQUE indexdef и result assertions.
+- **Commands/idempotency execution:** переданный lead receipt после усиления assertions фиксирует **`tests:full` 5/5 PASS, `tests:pg` 1/1 PostgreSQL PASS, `messages-application` lib 2/2 PASS** и green BusAdapter warning test. Это фактические прогоны lead, не rerun данного audit; все семь mappings ниже проверены по фактическим original-id, per-token, UNIQUE indexdef и result assertions.
 - **ReadCursor/TraceRule execution:** переданный lead receipt фиксирует **оба targeted runs PASS** после добавления post-send/pre-inbox null cursor и structured-log assertions. Это фактические прогоны lead, не rerun данного audit; mappings проверены по фактическому коду `http_api.rs` и `budget_cqrs.rs`.
-- **Metrics execution и exclusions:** переданный lead receipt фиксирует **`api:metrics::postgres_scrape_contains_only_real_portable_metric_families` 1/1 real PostgreSQL PASS, `chat-api` lib 11/11 PASS, targeted clippy `-D warnings` PASS**. Owner отдельно разрешил exclusion **только** для `process_runtime_dotnet_` и `kestrel_`; это две platform-specific families внутри одного .NET case, не два exclusion cases и не Rust port. Других exclusions нет.
+- **Metrics execution и exclusions:** переданный lead receipt фиксирует **`api:metrics::postgres_scrape_contains_only_real_portable_metric_families` 1/1 real PostgreSQL PASS, `messages-api` lib 11/11 PASS, targeted clippy `-D warnings` PASS**. Owner отдельно разрешил exclusion **только** для `process_runtime_dotnet_` и `kestrel_`; это две platform-specific families внутри одного .NET case, не два exclusion cases и не Rust port. Других exclusions нет.
 - **Mapped:** все существенные исходные observable assertions сохранены одним или явно перечисленными Rust tests (Combined). Эквивалентный более сильный assertion, например `event_count=0` вместо mock `provider.Calls=0`, указан явно.
 - **Covered by Mapped + Approved exclusion:** все portable assertions сохранены, а строго named platform-specific families исключены прямым owner approval. Excluded assertion не выдаётся за буквальный Rust port.
 - **Missing:** сценарий просмотрен, но полного набора assertions нет. Частичное совпадение не повышается до Mapped; недостающие HTTP/body/DB/concurrency/migration проверки перечислены в строке.
@@ -28,22 +28,22 @@
 
 | Префикс | Rust file |
 |---|---|
-| `api:http_api`, `api:budget_auth`, `api:budget_cqrs`, `api:health` | `crates/chat-api/tests/{http_api,budget_auth,budget_cqrs,health_routes}.rs` |
-| `api:scan` | `crates/chat-api/tests/scan_secrets.rs` |
-| `api:notifications` | `crates/chat-api/tests/notifications.rs` |
-| `api:text`, `api:correlation` | `crates/chat-api/tests/{text_integrity,correlation}.rs` |
-| `api:auth_parity` | `crates/chat-api/tests/auth_parity.rs` |
-| `api:projection` | `crates/chat-api/tests/projection_parity.rs` |
-| `api:metrics` | `crates/chat-api/tests/metrics_parity.rs` |
-| `api:metrics_unit` | `crates/chat-api/src/metrics.rs` (только два явно разрешённых outbound metrics unit tests) |
-| `storage:integration_log` | `crates/chat-storage/src/integration_log.rs` (только два явно разрешённых notification unit tests) |
-| `domain-services:bus_adapter` | `crates/chat-domain-services/src/bus_adapter.rs` (только явно разрешённый warning unit test) |
-| `application:commands` | `crates/chat-application/src/commands.rs` (только явно разрешённый result-mapper unit test) |
-| `tests:full`, `tests:pg`, `tests:order`, `tests:cursor`, `tests:dotnet` | `crates/chat-tests/tests/{full_lifecycle,postgres_lifecycle,projection_order,inbox_cursor,dotnet_event_store_compat}.rs` |
-| `tests:projection` | `crates/chat-tests/tests/projection_parity.rs` |
-| `tests:migrations` | `crates/chat-tests/tests/migrations.rs` |
-| `domain:validation`, `domain:lifecycle`, `domain:version` | `crates/chat-domain/tests/{message_validation,domain_lifecycle,versioning}.rs` |
-| `serde:compat` | `crates/chat-domain-services/tests/serialization_compat.rs` |
+| `api:http_api`, `api:budget_auth`, `api:budget_cqrs`, `api:health` | `crates/messages-api/tests/{http_api,budget_auth,budget_cqrs,health_routes}.rs` |
+| `api:scan` | `crates/messages-api/tests/scan_secrets.rs` |
+| `api:notifications` | `crates/messages-api/tests/notifications.rs` |
+| `api:text`, `api:correlation` | `crates/messages-api/tests/{text_integrity,correlation}.rs` |
+| `api:auth_parity` | `crates/messages-api/tests/auth_parity.rs` |
+| `api:projection` | `crates/messages-api/tests/projection_parity.rs` |
+| `api:metrics` | `crates/messages-api/tests/metrics_parity.rs` |
+| `api:metrics_unit` | `crates/messages-api/src/metrics.rs` (только два явно разрешённых outbound metrics unit tests) |
+| `storage:integration_log` | `crates/messages-storage/src/integration_log.rs` (только два явно разрешённых notification unit tests) |
+| `domain-services:bus_adapter` | `crates/messages-domain-services/src/bus_adapter.rs` (только явно разрешённый warning unit test) |
+| `application:commands` | `crates/messages-application/src/commands.rs` (только явно разрешённый result-mapper unit test) |
+| `tests:full`, `tests:pg`, `tests:order`, `tests:cursor`, `tests:dotnet` | `crates/messages-tests/tests/{full_lifecycle,postgres_lifecycle,projection_order,inbox_cursor,dotnet_event_store_compat}.rs` |
+| `tests:projection` | `crates/messages-tests/tests/projection_parity.rs` |
+| `tests:migrations` | `crates/messages-tests/tests/migrations.rs` |
+| `domain:validation`, `domain:lifecycle`, `domain:version` | `crates/messages-domain/tests/{message_validation,domain_lifecycle,versioning}.rs` |
+| `serde:compat` | `crates/messages-domain-services/tests/serialization_compat.rs` |
 | `ac:http` | `services/access-control/crates/access-control-tests/tests/http_api.rs` |
 | `ac:pg` | `services/access-control/crates/access-control-tests/tests/postgres_persistence.rs` |
 | `ac:migrations` | `services/access-control/crates/access-control-tests/tests/migrations.rs` |
@@ -65,7 +65,7 @@
 | Chat.IntegrationTests | 101 | 101 | 0 | 101 | 101 | 0 | 0 | 0 | 0 |
 | **Итого** | **142** | **141** | **1** | **148** | **147** | **1** | **0** | **0** | **0** |
 
-**Вывод:** baseline .NET зелёный; **148/148 cases Covered = 147 Mapped + 1 Covered by approved exclusion**, Missing=Unreviewed=Unexecuted=0. Owner-approved exclusions — ровно **2 families** (`process_runtime_dotnet_`, `kestrel_`) внутри `MetricsEndpointTests`, а не два отдельных cases. Execution: scan-secrets 4/4 PG, migrations 3+1 PG, notifications storage unit + 3 PG + 4 budget recovery, text/correlation 10/10 PG, authorization 5+5+1 PG, projection 12 in-memory/API + 19 PG, commands full lifecycle 5/5 + PG lifecycle 1/1 + application lib 2/2, ReadCursor/TraceRule 2/2, Metrics 1/1 real PG + chat-api lib 11/11 и targeted clippy PASS.
+**Вывод:** baseline .NET зелёный; **148/148 cases Covered = 147 Mapped + 1 Covered by approved exclusion**, Missing=Unreviewed=Unexecuted=0. Owner-approved exclusions — ровно **2 families** (`process_runtime_dotnet_`, `kestrel_`) внутри `MetricsEndpointTests`, а не два отдельных cases. Execution: scan-secrets 4/4 PG, migrations 3+1 PG, notifications storage unit + 3 PG + 4 budget recovery, text/correlation 10/10 PG, authorization 5+5+1 PG, projection 12 in-memory/API + 19 PG, commands full lifecycle 5/5 + PG lifecycle 1/1 + application lib 2/2, ReadCursor/TraceRule 2/2, Metrics 1/1 real PG + messages-api lib 11/11 и targeted clippy PASS.
 
 ## 3. Chat.ApiTests — поимённая матрица
 
@@ -350,4 +350,4 @@ Mock verdict в `api:budget_auth` полезен для fail-closed и auth adap
 
 ## 6. Итог
 
-Зелёный .NET baseline **47/47 + 101/101** подтверждает исходные оракулы. На базовом Rust snapshot `a7ab616` плюс просмотренных текущих изменениях **142/142 methods и 148/148 cases Covered**: **141 methods / 147 cases Mapped** плюс **1 method / 1 case Covered by approved exclusion** (`MetricsEndpointTests`). **Missing=Unreviewed=Unexecuted=0**. Owner-approved exclusions — ровно **2 platform-specific families**: `process_runtime_dotnet_` и `kestrel_`; других exclusions нет. Metrics имеет фактический **1/1 real PG PASS**, chat-api lib **11/11 PASS** и targeted clippy `-D warnings` PASS. Это завершает source/assertion TC-FULL; excluded families не выдаются за Rust port, а равенство количества тестов само по себе доказательством не использовалось.
+Зелёный .NET baseline **47/47 + 101/101** подтверждает исходные оракулы. На базовом Rust snapshot `a7ab616` плюс просмотренных текущих изменениях **142/142 methods и 148/148 cases Covered**: **141 methods / 147 cases Mapped** плюс **1 method / 1 case Covered by approved exclusion** (`MetricsEndpointTests`). **Missing=Unreviewed=Unexecuted=0**. Owner-approved exclusions — ровно **2 platform-specific families**: `process_runtime_dotnet_` и `kestrel_`; других exclusions нет. Metrics имеет фактический **1/1 real PG PASS**, messages-api lib **11/11 PASS** и targeted clippy `-D warnings` PASS. Это завершает source/assertion TC-FULL; excluded families не выдаются за Rust port, а равенство количества тестов само по себе доказательством не использовалось.

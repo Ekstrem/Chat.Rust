@@ -11,7 +11,7 @@
 - `Sse__HeartbeatMs` — heartbeat SSE, default 15000 ms.
 - `CHAT_CONTRACT_MODE=split|legacy` — default `split`: deregister несуществующего агента возвращает 400/Exception. `legacy` возвращает 200/Success без события и storage writes. Значение case-sensitive; отсутствующее = split, invalid/non-Unicode = fail-closed startup.
 
-`/hc` возвращает `ok`; `/health` возвращает `{"status":"ok"}`; `/metrics` содержит `service=chat-agents` и normalized route labels.
+`/hc` возвращает `ok`; `/health` возвращает `{"status":"ok"}`; `/metrics` содержит `service=agents` и normalized route labels.
 
 ## Сохраняемые auth-особенности
 

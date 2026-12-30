@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/chat-domain",
-    "crates/chat-domain-services",
-    "crates/chat-internal-contracts",
-    "crates/chat-application",
-    "crates/chat-storage",
-    "crates/chat-api",
-    "crates/chat-tests",
+    "crates/messages-domain",
+    "crates/messages-domain-services",
+    "crates/messages-internal-contracts",
+    "crates/messages-application",
+    "crates/messages-storage",
+    "crates/messages-api",
+    "crates/messages-tests",
 ]
 
 [workspace.package]

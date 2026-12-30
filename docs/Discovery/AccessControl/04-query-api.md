@@ -19,4 +19,4 @@ Verdict query принимает `product`, `role`, `target`, optional `topicKin
 
 ## Инфраструктура и gRPC
 
-`/hc` возвращает `ok`, не доказывает PostgreSQL readiness. `/metrics` имеет service label `chat-access`. Новый `chat.access.v1.AccessVerdicts` описан в `Chat@15889ded...:04-architecture/contracts/access-verdict-v1.proto`; это draft binding для нового Rust-сервера, не существующий .NET endpoint. Caller identity — machine bearer metadata, optional allowed обязателен для valid reply, ошибки caller/transport не превращаются в allow.
+`/hc` возвращает `ok`, не доказывает PostgreSQL readiness. `/metrics` имеет service label `access-control`. Новый `chat.access.v1.AccessVerdicts` описан в `Chat@15889ded...:04-architecture/contracts/access-verdict-v1.proto`; это draft binding для нового Rust-сервера, не существующий .NET endpoint. Caller identity — machine bearer metadata, optional allowed обязателен для valid reply, ошибки caller/transport не превращаются в allow.

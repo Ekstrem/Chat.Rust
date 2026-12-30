@@ -7,22 +7,22 @@ Updated: 2026-12-07.
 - `dtf-seedworks`: BoundedContext/ValueObject/AnemicModel/AggregateRoot/ReadModel derives,
   BusinessOperationData diff, command/state validation builder, AggregateResult,
   DomainEventData, EventBus and repository ports, JSON-envelope registry/serializer.
-- `chat-domain`: all seven Message VOs, exact text/addressee/secret rules,
+- `messages-domain`: all seven Message VOs, exact text/addressee/secret rules,
   SendMessage/AddAttachment/ReadMessage, monotonic versions and warnings.
 - `dtf-eventbus-inmemory`: ordered durable dispatch, asynchronous projections,
   failure isolation and `wait_for_idle`.
-- `chat-domain-services`: explicit VO registry, per-operation AggregateProvider completion,
+- `messages-domain-services`: explicit VO registry, per-operation AggregateProvider completion,
   Notifier and BusAdapter.
-- `chat-application`: idempotent commands and read-only query services.
-- `chat-storage`: transactional InMemory Event Store and projections, replay, deterministic
+- `messages-application`: idempotent commands and read-only query services.
+- `messages-storage`: transactional InMemory Event Store and projections, replay, deterministic
   audit timestamps and full Rebuild.
-- `chat-tests`: command → event → projection → query, idempotency, failures and
+- `messages-tests`: command → event → projection → query, idempotency, failures and
   `incremental == rebuild`.
 - Actual .NET `NetChatGolden` output is consumed by the Rust serialization test.
 - `DeterministicId` is checked against a .NET Guid golden.
 - `dtf-commandrepo-postgres` + `dtf-readrepo-postgres`: migrations, optimistic append,
   replay, query mappers, transactional projections and bounded-context Rebuild.
-- `chat-api`: Single InMemory and Single PostgreSQL backends, identity/self/product checks,
+- `messages-api`: Single InMemory and Single PostgreSQL backends, identity/self/product checks,
   health endpoint and HTTP integration tests.
 - Real PostgreSQL verification passed for Event Store retry/concurrency, full lifecycle,
   deterministic Rebuild and .NET Event Store row replay.

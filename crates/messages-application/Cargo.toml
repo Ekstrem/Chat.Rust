@@ -1,0 +1,18 @@
+[package]
+name = "messages-application"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+messages-domain = { path = "../messages-domain" }
+messages-domain-services = { path = "../messages-domain-services" }
+messages-internal-contracts = { path = "../messages-internal-contracts" }
+dtf-seedworks.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+regex = "1"

@@ -1,0 +1,17 @@
+[package]
+name = "messages-internal-contracts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+messages-domain = { path = "../messages-domain" }
+dtf-seedworks.workspace = true
+md5 = "0.8"
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

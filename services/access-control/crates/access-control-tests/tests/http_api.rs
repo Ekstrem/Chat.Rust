@@ -223,7 +223,7 @@ async fn auth_grant_revoke_retry_metrics_and_throttle_work_over_real_postgres() 
     assert_eq!(get(&app, "/health", None).await.0, StatusCode::OK);
     let metrics = get(&app, "/metrics", None).await;
     assert_eq!(metrics.0, StatusCode::OK);
-    assert!(metrics.2.contains("chat-access"));
+    assert!(metrics.2.contains("access-control"));
     assert!(!metrics.2.contains("Authorization"));
     assert_eq!(
         get(&app, "/access/rights?product=Chat&role=%40BE", None)

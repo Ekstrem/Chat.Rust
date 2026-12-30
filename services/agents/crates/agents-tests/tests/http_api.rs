@@ -468,13 +468,13 @@ async fn register_query_auth_retry_noop_metrics_and_remove_work_over_real_postgr
     );
     let metrics = get(&app, "/metrics", None).await;
     assert_eq!(metrics.0, StatusCode::OK);
-    assert!(metrics.2.contains("chat-agents"));
+    assert!(metrics.2.contains("agents"));
     assert!(metrics.2.contains("agents/register"));
     // Owner-approved platform exclusion: process_runtime_dotnet_gc is .NET-only.
     // Rust exports real CPU/memory below; no fictitious GC series is emitted.
     for expected in [
-        "chat_service_info",
-        "service=\"chat-agents\"",
+        "agents_service_info",
+        "service=\"agents\"",
         "process_cpu_time_seconds_total",
         "process_memory_usage_bytes",
         "http_server_request_duration",

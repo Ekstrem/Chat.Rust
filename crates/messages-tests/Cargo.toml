@@ -1,0 +1,22 @@
+[package]
+name = "messages-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dev-dependencies]
+messages-application = { path = "../messages-application" }
+messages-domain = { path = "../messages-domain" }
+messages-domain-services = { path = "../messages-domain-services" }
+messages-internal-contracts = { path = "../messages-internal-contracts" }
+messages-storage = { path = "../messages-storage" }
+dtf-eventbus-inmemory.workspace = true
+dtf-eventbus-kafka.workspace = true
+dtf-seedworks.workspace = true
+dtf-testing.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "json"] }
+tokio.workspace = true
+uuid.workspace = true

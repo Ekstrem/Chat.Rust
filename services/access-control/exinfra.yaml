@@ -1,7 +1,7 @@
 # Chat AccessControl (Rust) — карточка конвейера ExInfra (ADR-0009): services/access-control/exinfra.yaml.
 # HTTP-паритет .NET (routes /access/*, тот же JWT), gRPC-пилот только на 127.0.0.1. Порт контейнера 8080 (PORT),
 # Service 8092 — прежнее имя/порт; external_ips сохранён из прежней карточки.
-name: chat-accesscontrol
+name: access-control
 kind: http
 display: Chat AccessControl (Rust)
 build: { dockerfile: Dockerfile, context: "../.." }
@@ -23,5 +23,5 @@ env:
   AuthMode: required
   CHAT_ENVIRONMENT: Production
 metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
-labels: { service: chat-accesscontrol, job: chat }
+labels: { service: access-control, job: agents-communication }
 links: { repo: Ekstrem/Chat.Rust }

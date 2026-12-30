@@ -1,0 +1,38 @@
+[package]
+name = "messages-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+messages-application = { path = "../messages-application" }
+messages-domain = { path = "../messages-domain" }
+messages-domain-services = { path = "../messages-domain-services" }
+messages-internal-contracts = { path = "../messages-internal-contracts" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+dtf-seedworks.workspace = true
+dtf-readrepo-postgres.workspace = true
+dtf-commandrepo-postgres.workspace = true
+dtf-crosscutting.workspace = true
+prost = "0.13"
+reqwest = { version = "0.12", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
+tokio.workspace = true
+tonic = { version = "0.13.1", default-features = false, features = ["channel", "codegen", "prost", "tls-native-roots", "tls-ring"] }
+tracing = "0.1"
+uuid.workspace = true
+
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+tonic-build = "0.13.1"
+
+[dev-dependencies]
+axum = "0.8"
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.13.1", features = ["transport"] }

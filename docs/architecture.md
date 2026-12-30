@@ -3,16 +3,16 @@
 ## Crate graph
 
 ```text
-chat-domain ────────────────► dtf-seedworks ◄──────── dtf-seedworks-derive
-chat-domain-services ───────► chat-domain + dtf-seedworks
-chat-internal-contracts ────► chat-domain + dtf-seedworks
-chat-application ───────────► domain + domain-services + internal-contracts
-chat-storage ───────────────► application + contracts + dtf-command/readrepo-postgres
-chat-api ───────────────────► application + storage + dtf-eventbus-inmemory
-chat-tests ─────────────────► all of the above (dev-only)
+messages-domain ────────────────► dtf-seedworks ◄──────── dtf-seedworks-derive
+messages-domain-services ───────► messages-domain + dtf-seedworks
+messages-internal-contracts ────► messages-domain + dtf-seedworks
+messages-application ───────────► domain + domain-services + internal-contracts
+messages-storage ───────────────► application + contracts + dtf-command/readrepo-postgres
+messages-api ───────────────────► application + storage + dtf-eventbus-inmemory
+messages-tests ─────────────────► all of the above (dev-only)
 ```
 
-`chat-domain` has no HTTP, database, Tokio or event-bus implementation dependency.
+`messages-domain` has no HTTP, database, Tokio or event-bus implementation dependency.
 The derive crate replaces .NET reflection with compile-time `value_objects()` generation.
 
 ## CEQRS flow

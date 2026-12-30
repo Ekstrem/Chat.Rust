@@ -41,10 +41,10 @@ Stable aliases: `MessageRoot`, `MessageText`, `MessageAddressee`, `MessageAddres
 ## Verification levels
 
 1. `compat/NetChatGolden` invokes the actual .NET `ChatValueObjectRegistry.CreateSerializer()`
-   and writes `chat-domain-services/tests/golden/chat-vo-envelope.json`.
+   and writes `messages-domain-services/tests/golden/chat-vo-envelope.json`.
    `serialization_compat.rs` reads that generated fixture, checks every concrete VO and
    performs a semantic roundtrip.
-2. `chat-internal-contracts` has a .NET-generated golden for `DeterministicId`, including
+2. `messages-internal-contracts` has a .NET-generated golden for `DeterministicId`, including
    the little-endian Guid byte order.
 3. `compat/NetKafkaGolden` invokes the actual .NET Kafka and Postgres serializers and asserts
    that no VO payload is empty. The Rust key-registry reader accepts the resulting raw

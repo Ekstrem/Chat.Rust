@@ -15,7 +15,7 @@
 
 ## Переключение и rollback
 
-Service name `chat-agents` и существующие routes не меняются. В overlay меняется только image на проверенный AMD64 digest. HTTP слушает 8080, `/hc` и `/health` проверяются перед трафиком. gRPC остаётся opt-in Development pilot и не является production dependency.
+Service name `agents` и существующие routes не меняются. В overlay меняется только image на проверенный AMD64 digest. HTTP слушает 8080, `/hc` и `/health` проверяются перед трафиком. gRPC остаётся opt-in Development pilot и не является production dependency.
 
 Rollback — возврат предыдущего .NET image после drain нового writer. Не выполнять деструктивный EF `Down`. Schema должна оставаться additive/backward-compatible; данные Rust replay-ятся .NET без преобразования.
 

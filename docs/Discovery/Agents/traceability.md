@@ -13,7 +13,7 @@
 | `GET /agents/session-bindings` | `SessionBindingsHandler` | agents Bound only | `SessionBindingsTests` required-auth/product/dev-bypass matrix | `session_bindings_exact_service_product_pg` |
 | `GET /notifications/stream` | `RegistryEventLog.ReplayAfterAsync` + `RegistryEventHub` | registry_events → SSE | `RegistryStreamTests` live register; `RegistryEventsTests` log/no-op/rebind | `registry_sse_replay_live_dedup_recovery_pg` |
 | `GET /hc` | Нет Application/aggregate | Нет DB readiness | `MetricsTests` health EnsureSuccess | `health_contract` |
-| `GET /metrics` | OTel/Prometheus | Scrape, service=`chat-agents` | `MetricsTests` | `metrics_service_contract` |
+| `GET /metrics` | OTel/Prometheus | Scrape, service=`agents` | `MetricsTests` | `metrics_service_contract` |
 | gRPC `AgentsQueryService/CurrentSession` | Тот же `CurrentSessionHandler`, что REST | agents only | `GrpcCurrentSessionTests`: REST parity, wire statuses, disabled/prod/fail-closed | `grpc_current_session_dev_only_auth` |
 
 ## Сквозные обязательные acceptance-цепочки

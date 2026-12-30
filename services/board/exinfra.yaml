@@ -1,7 +1,7 @@
 # Chat Board (Rust) — карточка конвейера ExInfra (ADR-0009): services/board/exinfra.yaml.
 # Board — read-only проекция Git-карточек. Нужен trusted mount репозитория и Board__Projects__<Product>__*,
 # это задаёт платформа в overlay (см. docs/Discovery/Board/DEPLOYMENT.md).
-name: chat-board
+name: board
 kind: http
 display: Chat Board (Rust)
 build: { dockerfile: Dockerfile, context: "../.." }
@@ -20,5 +20,5 @@ env:
   CHAT_BIND_ADDR: 0.0.0.0:8080
   Board__EnablePoller: "true"
 metrics: { rps: http_server_request_duration_seconds_count, latency: http_server_request_duration_seconds_bucket }
-labels: { service: chat-board, job: chat }
+labels: { service: board, job: agents-communication }
 links: { repo: Ekstrem/Chat.Rust }

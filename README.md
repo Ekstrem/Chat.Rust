@@ -11,12 +11,12 @@ business-operation validation.
 
 ```bash
 # InMemory (no database needed)
-cargo run -p chat-api
+cargo run -p messages-api
 curl http://127.0.0.1:8080/health
 
 # With PostgreSQL Event Store + Read Store
 env CHAT_POSTGRES_URL=postgres://localhost:5432/chat \
-  cargo run -p chat-api
+  cargo run -p messages-api
 
 # Docker Compose (app + PostgreSQL)
 docker compose -f docker-compose.single.yml up --build
@@ -29,7 +29,7 @@ Use a disposable PostgreSQL database and explicitly select the Budget CQRS host:
 ```bash
 DEPLOYMENT_PROFILE=BudgetCqrs CHAT_ALLOW_ANONYMOUS=true \
   CHAT_POSTGRES_URL="$COMMAND_DSN" CHAT_READ_POSTGRES_URL="$READ_DSN" \
-  cargo run --release --locked -p chat-api
+  cargo run --release --locked -p messages-api
 # Or run both the service and PostgreSQL 16 locally with Docker Compose 2.17+ and BuildKit:
 docker compose -f docker-compose.budget-cqrs.yml up --build
 ```
@@ -46,7 +46,7 @@ work completed in a benchmark.
 `GET /hc` is on `127.0.0.1:8090` by default. `GET /notifications/stream?product=Chat`
 supports live delivery and `Last-Event-ID` replay. `CHAT_SSE_HEARTBEAT_MS` defaults
 to `15000` and `CHAT_SSE_MAX_STREAMS` to `128`. The anonymous `/metrics` scrape
-exports `chat_service_info`, `chat_sse_events_sent_total`, and the Prometheus
+exports `messages_service_info`, `messages_sse_events_sent_total`, and the Prometheus
 histogram `http_server_request_duration_seconds`. SSE counts outgoing events
 (live or replay), not journal writes or heartbeats. HTTP duration ends when
 the handler returns response headers; for SSE it measures opening the stream,
@@ -102,7 +102,7 @@ allows the operation: a policy denial, bad/missing answer, non-OK status or
 deadline fails closed. Logs distinguish policy denial from RPC failure without
 recording credentials, request addresses, or free-form remote error messages.
 
-`crates/chat-storage/proto/access-verdict-v1.proto` is the exact draft from
+`crates/messages-storage/proto/access-verdict-v1.proto` is the exact draft from
 `Chat@15889ded769b25acb8ca930bdcf6c92db2ca94dd` (Git blob
 `6ab8f3c64a3dde53f9f8128e136004b8502f9a9b`). The existing Messages verdict port
 does not supply trusted topic or quota metadata; those optional fields stay
@@ -113,14 +113,14 @@ once the server SHA and endpoint are confirmed. Keep the diagnostics-first
 deployment on HTTP until that separate verification.
 
 For a local black-box check, install `grpcio==1.76.0`, `grpcio-tools==1.76.0`
-and `protobuf==6.33.5` in an isolated Python environment. Build `chat-api` and
+and `protobuf==6.33.5` in an isolated Python environment. Build `messages-api` and
 run the following; the Command database is disposable, and no credentials or
 server endpoints are required:
 
 ```bash
 python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/grpc-pg \
   --command-port 56450 --read-port 56451 --query-port 56452 -- \
-  python tools/check_grpc_failclosed.py --binary target/debug/chat-api --psql /path/to/psql \
+  python tools/check_grpc_failclosed.py --binary target/debug/messages-api --psql /path/to/psql \
   --out .tools/grpc-receipt
 ```
 
@@ -140,12 +140,12 @@ fixture user to create databases without a password, Python 3, .NET 8 Release
 builds of `Messages.Api` and `AccessControl.Api`, and a Cargo release build:
 
 ```bash
-cargo build --release --locked -p chat-api
-python tools/compare_messages.py --chat ../Chat --rust target/release/chat-api \
+cargo build --release --locked -p messages-api
+python tools/compare_messages.py --chat ../Chat --rust target/release/messages-api \
   --pg-port 56438 --pg-user fixture --out .tools/messages-compare
 ```
 
-On Windows pass `target/release/chat-api.exe` and, if needed, `--createdb` with the
+On Windows pass `target/release/messages-api.exe` and, if needed, `--createdb` with the
 path to PostgreSQL's `createdb.exe`. The script saves per-case responses in
 `wire.json`. By default the comparison reports, but does not fail on, two
 known differences from the accepted canvases: the original-only `scan-secrets`
@@ -221,7 +221,7 @@ replayed on the standby. JWT/AccessControl is required by default; use
 
 The Kubernetes source base is `deploy/cqrs` (render with `kubectl kustomize deploy/cqrs`).
 It defines two Deployments and two internal Services; it does not provision databases
-or alter gateway routing. Replace `chat-messages:cqrs-local` in the environment overlay
+or alter gateway routing. Replace `messages:cqrs-local` in the environment overlay
 with the built image. The environment supplies three existing Secrets:
 
 - `messages-command-postgres`: `CHAT_POSTGRES_URL`, `CHAT_READ_POSTGRES_URL`.
@@ -233,7 +233,7 @@ with the built image. The environment supplies three existing Secrets:
 ```sh
 python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/cqrs-local-01 \
   --command-port 56450 --read-port 56451 --query-port 56452 -- \
-  cargo test -p chat-api --test replica_query --locked -- --ignored --test-threads=1
+  cargo test -p messages-api --test replica_query --locked -- --ignored --test-threads=1
 ```
 
 Run as a local non-root user with `initdb`, `pg_ctl`, `pg_basebackup`, and `psql`.
@@ -248,14 +248,14 @@ Query. The end-to-end runner below exercises two actual HTTP processes.
 To start both HTTP processes against a fresh local topology:
 
 ```sh
-cargo build --locked -p chat-api
+cargo build --locked -p messages-api
 python tools/with_cqrs_postgres.py --pg-bin /path/to/pg/bin --work-dir .tools/cqrs-local-02 \
   --command-port 56450 --read-port 56451 --query-port 56452 -- \
-  python tools/run_cqrs_fixture.py --binary target/debug/chat-api --psql /path/to/pg/bin/psql \
+  python tools/run_cqrs_fixture.py --binary target/debug/messages-api --psql /path/to/pg/bin/psql \
   --out .tools/cqrs-process-logs
 ```
 
-On Windows use `chat-api.exe` and `psql.exe`. The PostgreSQL fixture root and the
+On Windows use `messages-api.exe` and `psql.exe`. The PostgreSQL fixture root and the
 process log directory must be new for each run. To test two already running
 loopback deployments, use the smaller smoke directly:
 
@@ -326,10 +326,10 @@ env DTF_TEST_POSTGRES=postgres://localhost:5432/postgres?sslmode=disable \
 | Crate | Purpose | Readiness |
 |-------|---------|-----------|
 | `dtf-seedworks` + `derive` | DDD/CEQRS kernel — derives, invariants, events, repos | ✅ production |
-| `chat-domain` | Message aggregate, immutable VOs, invariants, state machine | ✅ production |
-| `chat-domain-services` | AggregateProvider, Notifier, BusAdapter, VO registry | ✅ production |
-| `chat-application` | Command/query services, read-side ports | ✅ production |
-| `chat-storage` | InMemory + PostgreSQL Event Store, replay, projections, Rebuild | ✅ production |
+| `messages-domain` | Message aggregate, immutable VOs, invariants, state machine | ✅ production |
+| `messages-domain-services` | AggregateProvider, Notifier, BusAdapter, VO registry | ✅ production |
+| `messages-application` | Command/query services, read-side ports | ✅ production |
+| `messages-storage` | InMemory + PostgreSQL Event Store, replay, projections, Rebuild | ✅ production |
 | `dtf-commandrepo-postgres` | PostgreSQL Event Store | ✅ production |
 | `dtf-readrepo-postgres` | PostgreSQL Read Store | ✅ production |
 | `dtf-commandrepo-core` | Storage-neutral records, replay, repository | ✅ production |
@@ -343,8 +343,8 @@ env DTF_TEST_POSTGRES=postgres://localhost:5432/postgres?sslmode=disable \
 | `dtf-crosscutting` | Health checks, async retry/backoff, HTTP client, config | ✅ production |
 | `dtf-dal` | Paging, transaction/unit-of-work contracts | ✅ production |
 | `dtf-testing` | Coverage manifests, rebuild/idempotency assertions | ✅ production |
-| `chat-api` | Axum HTTP host (Single profile) | ✅ production |
-| `chat-tests` | Executable end-to-end scenarios | ✅ production |
+| `messages-api` | Axum HTTP host (Single profile) | ✅ production |
+| `messages-tests` | Executable end-to-end scenarios | ✅ production |
 
 ## Environment variables
 
@@ -358,7 +358,7 @@ Integration test variables (explicit `--ignored` runs):
 
 | Variable | Crate |
 |----------|-------|
-| `DTF_TEST_POSTGRES` | `dtf-commandrepo-postgres`, `dtf-readrepo-postgres`, `dtf-eventbus-postgres`, `chat-tests`, `chat-api` |
+| `DTF_TEST_POSTGRES` | `dtf-commandrepo-postgres`, `dtf-readrepo-postgres`, `dtf-eventbus-postgres`, `messages-tests`, `messages-api` |
 | `DTF_TEST_KAFKA` | `dtf-eventbus-kafka` |
 | `DTF_TEST_REDIS` | `dtf-readrepo-redis` |
 | `DTF_TEST_SCYLLA` | `dtf-readrepo-scylla` |

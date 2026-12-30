@@ -1,0 +1,20 @@
+[package]
+name = "messages-domain-services"
+description = "Chat aggregate orchestration: provider, notifier and event-bus adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+messages-domain = { path = "../messages-domain" }
+dtf-seedworks.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+dtf-eventbus-inmemory.workspace = true
+serde_json.workspace = true

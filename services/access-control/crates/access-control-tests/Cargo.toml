@@ -13,8 +13,8 @@ access-control-domain-services = { path = "../access-control-domain-services" }
 access-control-internal-contracts = { path = "../access-control-internal-contracts" }
 access-control-storage = { path = "../access-control-storage" }
 chrono.workspace = true
-chat-api = { path = "../../../../crates/chat-api" }
-chat-storage = { path = "../../../../crates/chat-storage" }
+messages-api = { path = "../../../../crates/messages-api" }
+messages-storage = { path = "../../../../crates/messages-storage" }
 dtf-commandrepo-postgres.workspace = true
 dtf-seedworks.workspace = true
 axum = "0.8"

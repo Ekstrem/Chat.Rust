@@ -9,7 +9,7 @@ task did not weaken assertions and did not edit production files.
 
 - **Legacy:** `AuthorizationApiTests.Send_When_TargetMalformed_Should_Return400ButValidWithoutGrant403`
   requires HTTP 400 and a response containing `неверный формат`.
-- **Repro:** `chat-api --test auth_parity -- authorization_malformed_target_exposes_dotnet_reason`.
+- **Repro:** `messages-api --test auth_parity -- authorization_malformed_target_exposes_dotnet_reason`.
 - **Before fix:** HTTP 400 with `{"reasons":["to: невалидный адресат 'ALL@bad target' — пробелы внутри токена запрещены"]}`.
 - **Resolution:** the production reason now contains the required `неверный
   формат`; lead's repeat of the complete Messages target reports **5/5

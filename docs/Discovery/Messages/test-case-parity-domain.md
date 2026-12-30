@@ -3,8 +3,8 @@
 ## 1. Baseline, текущий scope и статусы
 
 - .NET source: `Chat@af970aeb3aaa2ea550213a4a21487460711341fb`; просмотрены `src/Messages.Domain.Tests`, legacy `src/Chat.Domain.Tests`, `src/Messages.IntegrationTests`. Их рабочие копии не отличаются от указанного commit.
-- Rust source base: `a7ab61688ee785a18fdf5e81e0552f082d9069ef` плюс authorized dual-contract changes в `chat-domain/src/implementation/aggregate.rs`, `implementation/mod.rs`, `chat-domain-services/src/aggregate_provider.rs` и test/dev-dependency files. `chat-api/src`, `chat-tests` production, другие services/docs этой задачей не изменялись; параллельные scan-secrets/migrations changes не входят в мой changeset.
-- Просмотрены все заданные Rust targets: `crates/chat-domain/tests/*`, `crates/chat-domain-services/tests/*`, `crates/chat-api/tests/http_api.rs`, `crates/chat-tests/tests/*.rs`.
+- Rust source base: `a7ab61688ee785a18fdf5e81e0552f082d9069ef` плюс authorized dual-contract changes в `messages-domain/src/implementation/aggregate.rs`, `implementation/mod.rs`, `messages-domain-services/src/aggregate_provider.rs` и test/dev-dependency files. `messages-api/src`, `messages-tests` production, другие services/docs этой задачей не изменялись; параллельные scan-secrets/migrations changes не входят в мой changeset.
+- Просмотрены все заданные Rust targets: `crates/messages-domain/tests/*`, `crates/messages-domain-services/tests/*`, `crates/messages-api/tests/http_api.rs`, `crates/messages-tests/tests/*.rs`.
 - Фактический .NET baseline [baseline-results.json](golden/baseline-results.json): **Messages.Domain.Tests 71/71 PASS**, **Chat.Domain.Tests 65/65 PASS**, **Messages.IntegrationTests 5/5 PostgreSQL PASS**, failed=skipped=0. Receipt также содержит out-of-scope Chat.ApiTests 47/47 и Chat.IntegrationTests 101/101; они не входят в matrix/counts.
 - Переданный [rust-execution-baseline.json](golden/rust-execution-baseline.json) фиксирует прежние selected real-PG **12/12 PASS**. Это отдельный receipt, не замена поимённой матрицы.
 - **Mapped** — фактический Rust test воспроизводит сценарий и все материальные исходные assertions; для текущих Mapped rows есть зелёный targeted run из раздела 7. Произвольные id/обычный текст могут отличаться; boundary, error channel и ожидаемый результат — нет.
@@ -15,7 +15,7 @@
 - Выбран владельцем **Split default + legacy opt-in**, без exclusions. `Aggregate::create_instance` использует split; `create_legacy_instance`/`create_instance_with_mode` и `AggregateProvider::with_contract_mode` задают legacy явно. Provider читает `CHAT_CONTRACT_MODE=split|legacy` один раз; unset=`split`, invalid (включая empty/non-exact value) fail closed через `RepositoryError::Failure` до repository read на обоих load paths.
 - `ChatResult` — wrapper с `Deref<Target=AggregateResult>`: прежние `result()/reasons()/is_publishable()/try_event()/business_operation_data()/changed_value_objects()/event()` и observer/HTTP mapping сохранены. Split read missing/validation дополнительно возвращает typed `argument_exception()` без panic; legacy возвращает тот же domain `Exception` без typed channel. Rollback split=`Success` без warnings, legacy=`WithWarnings` с corrected `previous+1` reason.
 
-Сокращения: `domain_lifecycle`, `message_validation`, `versioning`, `parity_contract`, `architecture`, `coverage_oracle` — файлы в `crates/chat-domain/tests/`; `serialization_compat` — `crates/chat-domain-services/tests/serialization_compat.rs`; `http_api` — `crates/chat-api/tests/http_api.rs`; остальные префиксы — файлы в `crates/chat-tests/tests/`.
+Сокращения: `domain_lifecycle`, `message_validation`, `versioning`, `parity_contract`, `architecture`, `coverage_oracle` — файлы в `crates/messages-domain/tests/`; `serialization_compat` — `crates/messages-domain-services/tests/serialization_compat.rs`; `http_api` — `crates/messages-api/tests/http_api.rs`; остальные префиксы — файлы в `crates/messages-tests/tests/`.
 
 ## 2. Точные текущие counts
 
@@ -289,22 +289,22 @@ Normalization только для identity: `Chat.Domain`→`Messages.Domain`, `
 
 | File | Actual tests |
 |---|---|
-| `chat-domain/tests/domain_lifecycle.rs` | `attachment_and_receipt_lifecycle_is_stateful`; `operations_on_missing_message_and_invalid_ids_fail`; `read_requires_one_concrete_addressee_but_not_membership_in_to` |
-| `chat-domain/tests/message_validation.rs` | `valid_send_creates_event_and_all_value_objects`; `text_rules_match_dotnet_contract`; `addressee_grammar_dedup_and_broadcast_match_contract`; `high_confidence_secrets_are_rejected_but_keyword_examples_are_allowed`; `cannot_send_over_an_existing_message` |
-| `chat-domain/tests/versioning.rs` | `equal_or_older_versions_are_corrected_with_warning` (explicit legacy); `split_equal_or_older_versions_are_corrected_with_success` (default split); `automatic_version_uses_unix_milliseconds` |
-| `chat-domain/tests/parity_contract.rs` | `addressee_contract_preserves_product_role_order_and_broadcast`; `aggregate_factory_exposes_identity_and_default_empty`; `send_message_rejects_missing_root_product_and_role`; `attachment_and_read_success_include_result_role_and_no_warnings`; `split_read_validation_and_missing_message_have_typed_argument_exception`; `send_message_command_version_sets_root_and_model_version`; `send_message_rejects_remaining_control_characters`; `send_message_rejects_all_dotnet_secret_vectors`; `send_message_accepts_all_dotnet_instructional_keywords`; `invalid_addressee_returns_to_reason`; `send_message_accepts_exact_dotnet_unicode_vectors` |
-| `chat-domain/tests/architecture.rs` | `domain_dependencies_exclude_infrastructure`; `domain_dtf_dependencies_are_seedworks_only` |
-| `chat-domain/tests/coverage_oracle.rs` | `business_methods_and_invariants_have_mapped_tests` |
-| `chat-domain-services/tests/serialization_compat.rs` | `reads_all_dotnet_chat_value_object_envelopes`; `unknown_aliases_are_rejected`; `raw_dotnet_dictionary_uses_explicit_key_registry` |
-| `chat-domain-services/tests/aggregate_provider_mode.rs` | `provider_environment_selects_modes_and_fails_closed` — unset/split/legacy и invalid fail-closed для обоих load paths без repository read |
-| `chat-api/tests/http_api.rs` | `send_inbox_and_read_cursor_use_the_camel_case_http_contract`; `attachment_read_and_feed_routes_wait_for_the_single_projection`; `malformed_and_missing_inputs_return_400`; `missing_message_commands_return_404_with_operation_result`; `required_header_identity_enforces_self_checks`; `send_rejects_malformed_utf8_and_disallowed_control_characters`; `postgres_backend_serves_the_same_http_contract`† |
-| `chat-tests/tests/dotnet_event_store_compat.rs` | `dotnet_event_store_row_rehydrates_and_projects_in_rust`† |
-| `chat-tests/tests/dotnet_kafka_compat.rs` | `actual_dotnet_kafka_envelope_restores_chat_domain_types` |
-| `chat-tests/tests/full_lifecycle.rs` | `command_event_projection_query_and_rebuild_are_consistent`; `correlation_token_makes_send_idempotent`; `concurrent_retries_acknowledge_one_persisted_and_projected_message`; `invalid_command_and_missing_message_have_uniform_results` |
-| `chat-tests/tests/inbox_cursor.rs` | `in_memory_inbox_cursor_does_not_regress_after_a_delayed_write`; `postgres_inbox_cursor_does_not_regress_after_a_delayed_write`† |
-| `chat-tests/tests/postgres_lifecycle.rs` | `postgres_full_lifecycle_idempotency_and_rebuild`† |
-| `chat-tests/tests/projection_order.rs` | `in_memory_out_of_order_projection_matches_clean_rebuild`; `postgres_out_of_order_projection_matches_clean_rebuild`† |
-| `chat-tests/tests/migrations.rs` | `addressee_and_inbox_backfills_convert_existing_legacy_rows`†; `last_read_migration_preserves_chat_and_clones_global_cursor`†; `legacy_null_product_is_empty_unfiltered_and_hidden_from_chat`† — параллельный suite, не используется для parity/execution claims ниже |
+| `messages-domain/tests/domain_lifecycle.rs` | `attachment_and_receipt_lifecycle_is_stateful`; `operations_on_missing_message_and_invalid_ids_fail`; `read_requires_one_concrete_addressee_but_not_membership_in_to` |
+| `messages-domain/tests/message_validation.rs` | `valid_send_creates_event_and_all_value_objects`; `text_rules_match_dotnet_contract`; `addressee_grammar_dedup_and_broadcast_match_contract`; `high_confidence_secrets_are_rejected_but_keyword_examples_are_allowed`; `cannot_send_over_an_existing_message` |
+| `messages-domain/tests/versioning.rs` | `equal_or_older_versions_are_corrected_with_warning` (explicit legacy); `split_equal_or_older_versions_are_corrected_with_success` (default split); `automatic_version_uses_unix_milliseconds` |
+| `messages-domain/tests/parity_contract.rs` | `addressee_contract_preserves_product_role_order_and_broadcast`; `aggregate_factory_exposes_identity_and_default_empty`; `send_message_rejects_missing_root_product_and_role`; `attachment_and_read_success_include_result_role_and_no_warnings`; `split_read_validation_and_missing_message_have_typed_argument_exception`; `send_message_command_version_sets_root_and_model_version`; `send_message_rejects_remaining_control_characters`; `send_message_rejects_all_dotnet_secret_vectors`; `send_message_accepts_all_dotnet_instructional_keywords`; `invalid_addressee_returns_to_reason`; `send_message_accepts_exact_dotnet_unicode_vectors` |
+| `messages-domain/tests/architecture.rs` | `domain_dependencies_exclude_infrastructure`; `domain_dtf_dependencies_are_seedworks_only` |
+| `messages-domain/tests/coverage_oracle.rs` | `business_methods_and_invariants_have_mapped_tests` |
+| `messages-domain-services/tests/serialization_compat.rs` | `reads_all_dotnet_chat_value_object_envelopes`; `unknown_aliases_are_rejected`; `raw_dotnet_dictionary_uses_explicit_key_registry` |
+| `messages-domain-services/tests/aggregate_provider_mode.rs` | `provider_environment_selects_modes_and_fails_closed` — unset/split/legacy и invalid fail-closed для обоих load paths без repository read |
+| `messages-api/tests/http_api.rs` | `send_inbox_and_read_cursor_use_the_camel_case_http_contract`; `attachment_read_and_feed_routes_wait_for_the_single_projection`; `malformed_and_missing_inputs_return_400`; `missing_message_commands_return_404_with_operation_result`; `required_header_identity_enforces_self_checks`; `send_rejects_malformed_utf8_and_disallowed_control_characters`; `postgres_backend_serves_the_same_http_contract`† |
+| `messages-tests/tests/dotnet_event_store_compat.rs` | `dotnet_event_store_row_rehydrates_and_projects_in_rust`† |
+| `messages-tests/tests/dotnet_kafka_compat.rs` | `actual_dotnet_kafka_envelope_restores_chat_domain_types` |
+| `messages-tests/tests/full_lifecycle.rs` | `command_event_projection_query_and_rebuild_are_consistent`; `correlation_token_makes_send_idempotent`; `concurrent_retries_acknowledge_one_persisted_and_projected_message`; `invalid_command_and_missing_message_have_uniform_results` |
+| `messages-tests/tests/inbox_cursor.rs` | `in_memory_inbox_cursor_does_not_regress_after_a_delayed_write`; `postgres_inbox_cursor_does_not_regress_after_a_delayed_write`† |
+| `messages-tests/tests/postgres_lifecycle.rs` | `postgres_full_lifecycle_idempotency_and_rebuild`† |
+| `messages-tests/tests/projection_order.rs` | `in_memory_out_of_order_projection_matches_clean_rebuild`; `postgres_out_of_order_projection_matches_clean_rebuild`† |
+| `messages-tests/tests/migrations.rs` | `addressee_and_inbox_backfills_convert_existing_legacy_rows`†; `last_read_migration_preserves_chat_and_clones_global_cursor`†; `legacy_null_product_is_empty_unfiltered_and_hidden_from_chat`† — параллельный suite, не используется для parity/execution claims ниже |
 
 Inventory: **49 Rust test definitions**, из них 8 marked `#[ignore]`. Это не execution count и не замена per-.NET-case matrix.
 
@@ -314,17 +314,17 @@ Inventory: **49 Rust test definitions**, из них 8 marked `#[ignore]`. Эт�
 
 | Check | Фактический результат |
 |---|---|
-| `cargo test -p chat-domain --locked --offline` | **25 passed, 0 failed, 0 ignored**: split+legacy rollback/read modes и все прежние domain tests |
-| `cargo test -p chat-domain-services --locked --offline` | **4 passed, 0 failed**: 3 serialization + provider env/fail-closed |
-| `cargo test -p chat-application --locked --offline -j 1` | **1 passed, 0 failed** |
-| `cargo test -p chat-api --test http_api --locked --offline -j 1` | **6 passed, 0 failed, 1 ignored**; missing/read HTTP shape не изменился |
-| `cargo test -p chat-tests --locked --offline -j 1` | **7 active passed, 0 failed, 4 ignored** на существующих targets; новые parallel migration tests не заявляются как выполненные |
-| `cargo test -p chat-api --test http_api --locked --offline -j 1 -- --ignored --test-threads=1` на новой disposable БД | **1 passed, 0 failed, 0 ignored** после dual-contract changes; БД удалена в `finally` |
+| `cargo test -p messages-domain --locked --offline` | **25 passed, 0 failed, 0 ignored**: split+legacy rollback/read modes и все прежние domain tests |
+| `cargo test -p messages-domain-services --locked --offline` | **4 passed, 0 failed**: 3 serialization + provider env/fail-closed |
+| `cargo test -p messages-application --locked --offline -j 1` | **1 passed, 0 failed** |
+| `cargo test -p messages-api --test http_api --locked --offline -j 1` | **6 passed, 0 failed, 1 ignored**; missing/read HTTP shape не изменился |
+| `cargo test -p messages-tests --locked --offline -j 1` | **7 active passed, 0 failed, 4 ignored** на существующих targets; новые parallel migration tests не заявляются как выполненные |
+| `cargo test -p messages-api --test http_api --locked --offline -j 1 -- --ignored --test-threads=1` на новой disposable БД | **1 passed, 0 failed, 0 ignored** после dual-contract changes; БД удалена в `finally` |
 | `rustfmt --check` для всех изменённых этой задачей `.rs` files | **PASS** |
-| `cargo clippy -p chat-domain -p chat-domain-services -p chat-application -p chat-api -p chat-tests --all-targets --locked --offline -j 1 -- -D warnings` | **PASS на момент run до следующей параллельной правки storage** |
-| Финальный `cargo clippy -p chat-domain -p chat-domain-services --all-targets --locked --offline -j 1 -- -D warnings` | **PASS** |
+| `cargo clippy -p messages-domain -p messages-domain-services -p messages-application -p messages-api -p messages-tests --all-targets --locked --offline -j 1 -- -D warnings` | **PASS на момент run до следующей параллельной правки storage** |
+| Финальный `cargo clippy -p messages-domain -p messages-domain-services --all-targets --locked --offline -j 1 -- -D warnings` | **PASS** |
 
-Offline lockfile обновлён только для dev-only provider-test dependencies `async-trait` и `dtf-eventbus-inmemory`; последующие runs используют `--locked --offline`. Первый многопакетный regression уперся в Windows memory/stack limits и был успешно повторён последовательно с `-j 1`/`RUST_MIN_STACK`. Workspace-wide `cargo fmt --all -- --check` отдельно показывает formatting diff в параллельном `chat-tests/tests/migrations.rs` вне этого changeset; scoped fmt всех моих файлов PASS, чужой файл не редактировался. После успешного affected-clippy в параллельном `chat-storage/src/integration_log.rs` появился unclosed delimiter; финальный повтор полного affected-clippy поэтому заблокирован внешней syntax error, о чём уведомлён lead. Финальный domain+domain-services clippy после последнего моего edit повторён и PASS.
+Offline lockfile обновлён только для dev-only provider-test dependencies `async-trait` и `dtf-eventbus-inmemory`; последующие runs используют `--locked --offline`. Первый многопакетный regression уперся в Windows memory/stack limits и был успешно повторён последовательно с `-j 1`/`RUST_MIN_STACK`. Workspace-wide `cargo fmt --all -- --check` отдельно показывает formatting diff в параллельном `messages-tests/tests/migrations.rs` вне этого changeset; scoped fmt всех моих файлов PASS, чужой файл не редактировался. После успешного affected-clippy в параллельном `messages-storage/src/integration_log.rs` появился unclosed delimiter; финальный повтор полного affected-clippy поэтому заблокирован внешней syntax error, о чём уведомлён lead. Финальный domain+domain-services clippy после последнего моего edit повторён и PASS.
 
 ## 8. Разрешение прежних четырёх contract gaps
 
@@ -333,7 +333,7 @@ Offline lockfile обновлён только для dev-only provider-test dep
 | S/L-LIF-06, S/L-VAL-03 | `parity_contract::split_read_validation_and_missing_message_have_typed_argument_exception`: typed `argument_exception()` + неизменный DomainResult/Exception/HTTP shape, без panic | `domain_lifecycle::operations_on_missing_message_and_invalid_ids_fail` и `read_requires_one_concrete_addressee_but_not_membership_in_to`: explicit `create_legacy_instance`, domain `Exception`, typed channel отсутствует |
 | S/L-VER-01, S/L-VER-02 | `versioning::split_equal_or_older_versions_are_corrected_with_success`: corrected versions, `Success`, empty reasons | `versioning::equal_or_older_versions_are_corrected_with_warning`: explicit `create_legacy_instance`, `WithWarnings`, corrected Version/Moment и `previous+1` |
 
-`AggregateProvider::new` применяет env mode к production composition без изменения `chat-api/src`; `with_contract_mode` даёт явный provider override. Invalid mode не возвращает aggregate и не выполняет repository read. Exclusions не используются; residual gaps в исходном scoped inventory не осталось.
+`AggregateProvider::new` применяет env mode к production composition без изменения `messages-api/src`; `with_contract_mode` даёт явный provider override. Invalid mode не возвращает aggregate и не выполняет repository read. Exclusions не используются; residual gaps в исходном scoped inventory не осталось.
 
 ## 9. Итог
 

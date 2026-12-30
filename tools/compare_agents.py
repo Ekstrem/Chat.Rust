@@ -171,12 +171,21 @@ def validate_registry_frame(frame, *, event_id, event_type, role, session_id, co
     return normalize(payload, registry_event=True)
 
 
-def metric_service_label(body):
+METRIC_IDENTITY = {
+    # The .NET service keeps its chat_* metric names; the Rust service is named after its
+    # bounded context (docs/service-naming-plan.md). Parity is about the shape, not the label value.
+    "dotnet": ("chat_service_info", "chat-agents"),
+    "rust": ("agents_service_info", "agents"),
+}
+
+
+def metric_service_label(body, side):
     if not isinstance(body, str):
         raise AssertionError({"metricsBody": body})
-    if "chat_service_info" in body and 'service="chat-agents"' in body:
-        return {"service": "chat-agents"}
-    raise AssertionError("chat_service_info with service=chat-agents is missing")
+    gauge, service = METRIC_IDENTITY[side]
+    if gauge in body and f'service="{service}"' in body:
+        return {"service": service}
+    raise AssertionError(f"{gauge} with service={service} is missing")
 
 
 class Differential:
@@ -589,12 +598,12 @@ class Differential:
     def metrics(self):
         responses = [http_result(self.bases[side], "GET", "/metrics")
                      for side in ("dotnet", "rust")]
-        labels = [metric_service_label(body) if status == 200 else None
-                  for status, body in responses]
-        case = {"name": "metrics-chat-agents-label",
+        labels = [metric_service_label(body, side) if status == 200 else None
+                  for side, (status, body) in zip(("dotnet", "rust"), responses)]
+        case = {"name": "metrics-agents-label",
                 "dotnetStatus": responses[0][0], "rustStatus": responses[1][0],
                 "dotnetLabels": labels[0], "rustLabels": labels[1]}
-        self.append_case(case, labels[0] == labels[1] == {"service": "chat-agents"})
+        self.append_case(case, labels[0] == {"service": "chat-agents"} and labels[1] == {"service": "agents"})
 
     def counts_once(self):
         sql = ('SELECT (SELECT COUNT(*) FROM "Commands"."DomainEvents"),'

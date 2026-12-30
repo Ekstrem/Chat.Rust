@@ -11,7 +11,7 @@
 
 | Хост / контекст | Что есть сейчас | Rust-состояние | Решение по объёму |
 |---|---|---|---|
-| `Messages.Api` / BC-Messages | отдельный Messages, HTTP + SSE + PostgreSQL Full ES | `chat-api` уже реализует Messages BudgetCQRS, HTTP-метрики и opt-in gRPC-клиент AccessControl | не переписывать повторно; остатки Messages и эксплуатационная приёмка учитываются отдельно |
+| `Messages.Api` / BC-Messages | отдельный Messages, HTTP + SSE + PostgreSQL Full ES | `messages-api` уже реализует Messages BudgetCQRS, HTTP-метрики и opt-in gRPC-клиент AccessControl | не переписывать повторно; остатки Messages и эксплуатационная приёмка учитываются отдельно |
 | `AccessControl.Api` / BC-Access-Control | 11 HTTP endpoints, права, делегирование, менеджеры, Full ES | реализации сервера нет; есть только клиент в Rust Messages | **перенести первым** |
 | `Agents.Api` / BC-Agents | реестр агентов и сессий, HTTP + SSE, dev-only gRPC `CurrentSession` | реализации нет | **перенести вторым** |
 | `Board.Api` / BC-Board | read-only проекция Git в отдельный PostgreSQL Read Store, 3 HTTP endpoints | реализации нет | **перенести третьим** |

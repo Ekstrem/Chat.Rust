@@ -57,7 +57,7 @@ def role_environment(role, origin, urls):
     env.update(DEPLOYMENT_PROFILE="Cqrs", CHAT_CQRS_ROLE=role,
                CHAT_LISTEN_ADDR=f"{origin[0]}:{origin[1]}", CHAT_ALLOW_ANONYMOUS="true",
                AuthMode="bypass",
-               RUST_LOG="chat_api=info,dtf_eventbus_inmemory=error")
+               RUST_LOG="messages_api=info,dtf_eventbus_inmemory=error")
     allowed = DSN_NAMES[:2] if role == "command" else DSN_NAMES[2:]
     env.update((key, urls[key]) for key in allowed)
     return env
@@ -192,8 +192,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
         epilog="The wrapper supplies the three loopback PostgreSQL DSNs and fixture marker. "
                "Example child command after --: python tools/run_cqrs_fixture.py "
-               "--binary target/debug/chat-api --psql /path/to/psql --out new-host-logs")
-    parser.add_argument("--binary", required=True, help="built Rust chat-api executable path or name")
+               "--binary target/debug/messages-api --psql /path/to/psql --out new-host-logs")
+    parser.add_argument("--binary", required=True, help="built Rust messages-api executable path or name")
     parser.add_argument("--psql", required=True, help="psql executable path or name")
     parser.add_argument("--out", type=Path, required=True, help="new directory for host logs (must not exist)")
     parser.add_argument("--startup-timeout", type=smoke.positive_seconds, default=60.0, metavar="SECONDS",

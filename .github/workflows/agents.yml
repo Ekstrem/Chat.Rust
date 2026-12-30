@@ -208,7 +208,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push chat-agents
+      - name: Build and push agents
         uses: docker/build-push-action@v6
         with:
           context: .

@@ -18,10 +18,13 @@ impl AccessMetrics {
     pub fn new() -> Result<Self, prometheus::Error> {
         let registry = Registry::new();
         let info = IntGauge::with_opts(
-            Opts::new("chat_service_info", "AccessControl service identity")
-                .const_label("otel_scope_name", "Chat.Service")
-                .const_label("service", "chat-access")
-                .const_label("service_name", "chat-access"),
+            Opts::new(
+                "access_control_service_info",
+                "AccessControl service identity",
+            )
+            .const_label("otel_scope_name", "Chat.Service")
+            .const_label("service", "access-control")
+            .const_label("service_name", "access-control"),
         )?;
         info.set(1);
         registry.register(Box::new(info))?;
