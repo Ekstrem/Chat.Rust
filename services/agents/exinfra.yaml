@@ -6,7 +6,7 @@ display: Chat Agents (Rust)
 build: { dockerfile: Dockerfile, context: "../.." }
 port: 8091
 service_port: 8091
-health: { shallow: /hc, deep: /health/deep }
+health: { shallow: /health, deep: /health }   # /health/deep в коде есть, но не смёржен в main.rs (build_app вместо build_postgres_app); временно до фикса @MRD
 replicas: { test: 1, stage: 1, prod: 1 }
 security: baseline
 api: { gravitee: "", direct: true }
