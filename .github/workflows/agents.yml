@@ -1,8 +1,12 @@
 name: Agents CI
 
+# Candidate branches run the same checks as a PR; only the main push job can publish.
+permissions:
+  contents: read
+
 on:
   push:
-    branches: [main, mrd/rust-microservices-migration]
+    branches: [main, mrd/rust-microservices-migration, 'do/verify-agents/*']
     paths:
       - services/agents/**
       - tools/compare_agents.py
