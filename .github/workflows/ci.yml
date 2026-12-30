@@ -1,5 +1,8 @@
 name: Chat.Rust CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, dev*, mrd/rust-microservices-migration]
@@ -7,7 +10,6 @@ on:
     branches: [main]
 
 env:
-  DTF_REF: mrd/dtf-53c806b-pinned
   DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
 
 jobs:
@@ -32,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
@@ -87,80 +89,107 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     needs: verify
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      archive_sha: ${{ steps.receipt.outputs.archive_sha }}
+      index_digest: ${{ steps.receipt.outputs.index_digest }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
         with:
-          repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
-          path: DigiTFactory.Rust.Libraries
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v3
-      - name: Build image
-        run: >-
-          docker buildx build --load
-          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          -t chat-rust:${{ github.sha }} .
-      - name: Smoke test container
-        run: |
-          docker run -d --name chat-rust -p 18080:8080 -e CHAT_ALLOW_ANONYMOUS=true chat-rust:${{ github.sha }}
-          for i in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:18080/health; then exit 0; fi
-            sleep 1
-          done
-          docker logs chat-rust
-          exit 1
-      - name: Build AMD64 OCI archive
-        run: >-
-          docker buildx build --platform linux/amd64
-          --build-context dtf-libs=./DigiTFactory.Rust.Libraries
-          --label org.opencontainers.image.revision=${{ github.sha }}
-          --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
-          --output type=oci,dest=artifacts/messages-amd64.oci.tar .
+      - name: Build the release image once, without pushing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: services/messages/Dockerfile
+          platforms: linux/amd64
+          push: false
+          provenance: mode=min
+          outputs: type=oci,dest=${{ runner.temp }}/messages-amd64.oci.tar
+          build-args: DTF_LIBS_REV=${{ env.DTF_REVISION }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: Verify OCI manifest and layers
         run: >-
-          python3 tools/verify_oci_image.py artifacts/messages-amd64.oci.tar
+          python3 -I tools/verify_oci_image.py "$RUNNER_TEMP/messages-amd64.oci.tar"
           --revision ${{ github.sha }} --dtf-revision ${{ env.DTF_REVISION }}
-          --out artifacts/oci-receipt.json
+          --out "$RUNNER_TEMP/oci-receipt.json"
+      - name: Rehearse digest-preserving transfer and bind the receipt to the OCI index
+        id: receipt
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install --yes skopeo
+          src=oci-archive:messages-amd64.oci.tar
+          skopeo inspect --raw "$src" > source-index.json
+          jq -e --arg digest "$(jq -er .manifestDigest oci-receipt.json)" '
+            .mediaType == "application/vnd.oci.image.index.v1+json" and
+            ([.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] == [$digest])
+          ' source-index.json
+          skopeo copy --all --preserve-digests "$src" oci:rehearsal:messages
+          skopeo inspect --raw oci:rehearsal:messages > copied-index.json
+          cmp source-index.json copied-index.json
+          echo "index_digest=sha256:$(sha256sum source-index.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "archive_sha=$(sha256sum messages-amd64.oci.tar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Smoke test the verified release archive on loopback
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          skopeo copy oci-archive:messages-amd64.oci.tar "docker-daemon:chat-rust:$GITHUB_SHA"
+          test "$(docker image inspect --format '{{.Id}}' "chat-rust:$GITHUB_SHA")" = "$(jq -er .configDigest oci-receipt.json)"
+          docker run -d --name chat-rust -p 127.0.0.1:18080:8080 -e CHAT_ALLOW_ANONYMOUS=false "chat-rust:$GITHUB_SHA"
+          trap 'docker rm -f chat-rust >/dev/null' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 --max-time 3 --fail --silent --show-error http://127.0.0.1:18080/health
+          docker cp chat-rust:/usr/local/bin/messages-api ./messages-api
+          test -x ./messages-api
       - uses: actions/upload-artifact@v4
+        id: upload
         with:
           name: messages-amd64-oci
           path: |
-            artifacts/messages-amd64.oci.tar
-            artifacts/oci-receipt.json
+            ${{ runner.temp }}/messages-amd64.oci.tar
+            ${{ runner.temp }}/oci-receipt.json
+            ${{ runner.temp }}/source-index.json
           if-no-files-found: error
 
-  # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
+  # No checkout, Dockerfile, build or cross-run artifact selection in the privileged job.
   ghcr:
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Short revision
-        id: revision
-        run: echo "sha7=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.docker.outputs.artifact }}
+          merge-multiple: true
+      - name: Check the exact archive from this run before login
+        env:
+          ARCHIVE_SHA: ${{ needs.docker.outputs.archive_sha }}
+          INDEX_DIGEST: ${{ needs.docker.outputs.index_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s  messages-amd64.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          sudo apt-get update && sudo apt-get install --yes skopeo
+          skopeo inspect --raw oci-archive:messages-amd64.oci.tar > verified-index.json
+          test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Build and push messages
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: services/messages/Dockerfile
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/ekstrem/agentscommunication/messages:sha-${{ steps.revision.outputs.sha7 }}
-          build-args: |
-            CHAT_RUST_REVISION=${{ github.sha }}
-            DTF_REVISION=${{ env.DTF_REVISION }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Publish the tested OCI index and check the GHCR tag
+        run: |
+          set -euo pipefail
+          dst="docker://ghcr.io/ekstrem/agentscommunication/messages:sha-${GITHUB_SHA::7}"
+          skopeo copy --all --preserve-digests oci-archive:messages-amd64.oci.tar "$dst"
+          skopeo inspect --raw "$dst" > ghcr-index.json
+          cmp verified-index.json ghcr-index.json
