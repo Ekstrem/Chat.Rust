@@ -2,6 +2,8 @@ name: Chat client on native Rust containers
 
 on:
   workflow_dispatch:
+  push:
+    branches: [do/verify-native-client]
 
 permissions:
   contents: read
