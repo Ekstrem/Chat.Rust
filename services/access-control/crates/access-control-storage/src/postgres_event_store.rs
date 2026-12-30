@@ -5,16 +5,15 @@ use access_control_domain_services::access_control_value_object_serializer;
 use async_trait::async_trait;
 use dtf_commandrepo_postgres::{
     DomainEventEntry, EventStreamRehydrator, PostgresAnemicModelRepository, PostgresEventStore,
-    PostgresRebuildService,
 };
 use dtf_seedworks::{
     AsyncDomainEventHandler, DomainEventData, EventHandlerError, EventHandlerRole,
-    JsonEnvelopeValueObjectSerializer, RepositoryError,
+    JsonEnvelopeValueObjectSerializer, RebuildService, RepositoryError,
 };
 
 use crate::{
-    AccessEventSerializer, PostgresAccessEventHandler, PostgresAccessProjectionWriter,
-    PostgresAccessReadStore,
+    recovery::Recovery, AccessEventSerializer, PostgresAccessEventHandler,
+    PostgresAccessProjectionWriter, PostgresAccessReadStore,
 };
 
 pub struct AccessEventStreamRehydrator {
@@ -64,6 +63,7 @@ impl AsyncDomainEventHandler<AccessControl> for PostgresAccessEventStoreHandler 
     }
 }
 
+#[derive(Clone)]
 pub struct PostgresAccessControlStore {
     event_store: PostgresEventStore<AccessControl>,
     read_store: PostgresAccessReadStore,
@@ -89,7 +89,8 @@ impl PostgresAccessControlStore {
     pub async fn migrate(&self) -> Result<(), RepositoryError> {
         self.event_store.run_migrations().await?;
         self.read_store.migrate().await?;
-        crate::legacy_grants::verify_projections(self).await
+        Recovery::Verify.run(self).await?;
+        Ok(())
     }
 
     pub fn event_store(&self) -> &PostgresEventStore<AccessControl> {
@@ -125,13 +126,20 @@ impl PostgresAccessControlStore {
         PostgresAccessEventHandler::new(self.projection_writer())
     }
 
-    pub fn rebuild_service(&self) -> PostgresRebuildService<AccessControl> {
-        PostgresRebuildService::new(self.event_store.clone(), Arc::new(self.projection_writer()))
+    // Both public entry points must verify the entire snapshot before projecting
+    // the first event. A per-event projector cannot enforce that boundary.
+    pub fn rebuild_service(&self) -> impl RebuildService {
+        self.clone()
     }
 
     pub async fn rebuild(&self) -> Result<u64, RepositoryError> {
-        use dtf_seedworks::RebuildService;
-        crate::postgres_read::clear_projections(self.read_store.pool()).await?;
-        self.rebuild_service().rebuild_all().await
+        Recovery::Rebuild.run(self).await
+    }
+}
+
+#[async_trait]
+impl RebuildService for PostgresAccessControlStore {
+    async fn rebuild_all(&self) -> Result<u64, RepositoryError> {
+        self.rebuild().await
     }
 }

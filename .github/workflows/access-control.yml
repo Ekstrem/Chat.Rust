@@ -1,5 +1,8 @@
 name: AccessControl CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, mrd/rust-microservices-migration]
@@ -28,7 +31,6 @@ concurrency:
 
 env:
   DTF_REVISION: 53c806b236cda8874f72b644e75410f6c986dc13
-  DTF_REF: mrd/dtf-53c806b-pinned
   DTF_TEST_POSTGRES: postgres://postgres:chat_dev@127.0.0.1:5432/postgres?sslmode=disable
   PGPASSWORD: chat_dev
 
@@ -51,7 +53,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
@@ -114,7 +116,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
@@ -132,7 +134,8 @@ jobs:
       - name: Build Rust AccessControl
         working-directory: services/access-control
         run: cargo build -p access-control-api --locked
-      - name: Differential HTTP acceptance
+      - name: Differential HTTP and single-writer PostgreSQL handoff
+        id: differential
         run: >-
           python3 tools/compare_access_control.py
           --dotnet dotnet-chat/src/AccessControl.Api/bin/Release/net8.0/AccessControl.Api.dll
@@ -141,11 +144,13 @@ jobs:
           --pg-url postgres://postgres:chat_dev@127.0.0.1:5432/postgres
           --pg-port 5432
           --pg-user postgres
+          --isolated-runner --check-handoff
           --out artifacts/access-control-differential
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.differential.outcome != 'skipped' }}
         with:
           name: access-control-differential
-          path: artifacts/access-control-differential
+          path: artifacts/access-control-differential/access-control-differential.json
           if-no-files-found: error
 
   image:
@@ -156,7 +161,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Ekstrem/DigiTFactory.Rust.Libraries
-          ref: ${{ env.DTF_REF }}
+          ref: ${{ env.DTF_REVISION }}
           path: DigiTFactory.Rust.Libraries
       - name: Place pinned DTF at workspace-relative path
         run: ln -s "$GITHUB_WORKSPACE/DigiTFactory.Rust.Libraries" "$(dirname "$GITHUB_WORKSPACE")/DigiTFactory.Rust.Libraries"
@@ -166,6 +171,7 @@ jobs:
           docker buildx build --platform linux/amd64
           --build-context dtf-libs=./DigiTFactory.Rust.Libraries
           --file services/access-control/Dockerfile
+          --build-arg DTF_LIBS_REV=${{ env.DTF_REVISION }}
           --label org.opencontainers.image.revision=${{ github.sha }}
           --label io.digitfactory.libraries.revision=${{ env.DTF_REVISION }}
           --output type=oci,dest=artifacts/access-control-amd64.oci.tar .
@@ -185,7 +191,7 @@ jobs:
   # Platform delivery pulls from GHCR (ADR-0009): same self-contained Dockerfile, linux/amd64, sha tag.
   ghcr:
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, differential, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
@@ -212,6 +218,7 @@ jobs:
           tags: ghcr.io/ekstrem/agentscommunication/access-control:sha-${{ steps.revision.outputs.sha7 }}
           build-args: |
             CHAT_RUST_REVISION=${{ github.sha }}
+            DTF_LIBS_REV=${{ env.DTF_REVISION }}
             DTF_REVISION=${{ env.DTF_REVISION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

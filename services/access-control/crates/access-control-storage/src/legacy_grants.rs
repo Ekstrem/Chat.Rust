@@ -5,14 +5,15 @@ use access_control_domain::{AccessTarget, Aggregate};
 use access_control_domain_services::access_control_value_object_serializer;
 use access_control_internal_contracts::{agent_access_id, deterministic_id, AgentAccessReadModel};
 use dtf_commandrepo_postgres::DomainEventEntry;
-use dtf_seedworks::{AnemicModel, CommandToAggregate, RepositoryError};
+use dtf_seedworks::{AnemicModel, CommandToAggregate};
 use serde_json::Value;
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::{
-    postgres_read::load_agent_access_by_id, AccessEventSerializer, AccessProjectionWriter,
-    PostgresAccessControlStore,
+    postgres_read::load_agent_access_by_id,
+    recovery::{history, stream_ids, verify_locked},
+    AccessEventSerializer, AccessProjectionWriter,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -31,53 +32,12 @@ pub enum Mode {
     Apply,
 }
 
-// After cutover compare against the latest state, NOT a permanent allowlist.
-// A crash between durable revoke and projection must never restore access.
-pub(crate) async fn verify_projections(
-    store: &PostgresAccessControlStore,
-) -> std::result::Result<(), RepositoryError> {
-    let mut ids: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT DISTINCT "Id" FROM "Commands"."DomainEvents"
-        WHERE "BoundedContext"='IAccessControl' AND "CommandName"=$1"#,
-    )
-    .bind(COMMAND)
-    .fetch_all(store.event_store().pool())
-    .await
-    .map_err(|e| RepositoryError::Failure(e.to_string()))?;
-    // The superseded MV-only patch may already have run on a rehearsal copy.
-    // Its timestamp can also be a real expiry. Only compare; never renew it.
-    let suspect: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT "Id" FROM "ReadModel"."agent_access"
-        WHERE ("WriteTargets" || "ReadTargets") @> '[{"expiresAt":1796774399000}]'::jsonb"#,
-    )
-    .fetch_all(store.read_store().pool())
-    .await
-    .map_err(|e| RepositoryError::Failure(e.to_string()))?;
-    ids.extend(suspect);
-    ids.sort_unstable();
-    ids.dedup();
-    for id in ids {
-        let entries = store.event_store().load_entries(id).await?;
-        let model = AccessEventSerializer::rehydrate(&entries, store.event_store().serializer())
-            .map_err(|e| RepositoryError::Failure(e.to_string()))?
-            .ok_or_else(|| RepositoryError::Failure("missing corrected stream".into()))?;
-        let expected =
-            AccessProjectionWriter::build(id, model.version, &model.value_objects(), None);
-        if store.read_store().agent_access(id).await? != Some(expected) {
-            return Err(RepositoryError::Failure(
-                "stale corrected projection: reconcile offline before serving".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Both schemas must be in the same offline database. Check exercises the
 /// actual writes, including uniqueness constraints, but does not commit them.
 pub async fn preserve(pool: &PgPool, approved_sha256: &str, mode: Mode) -> Result<(usize, usize)> {
     let mut tx = pool.begin().await?;
     sqlx::query(
-        r#"LOCK TABLE "Commands"."DomainEvents", "ReadModel"."agent_access"
+        r#"LOCK TABLE "Commands"."DomainEvents", "ReadModel"."agent_access", "ReadModel"."delegation_audit"
         IN SHARE ROW EXCLUSIVE MODE NOWAIT"#,
     )
     .execute(&mut *tx)
@@ -91,15 +51,11 @@ pub async fn preserve(pool: &PgPool, approved_sha256: &str, mode: Mode) -> Resul
         sqlx::query_scalar(r#"SELECT "Id" FROM "ReadModel"."agent_access" ORDER BY "Id""#)
             .fetch_all(&mut *tx)
             .await?;
-    let streams: Vec<Uuid> = sqlx::query_scalar(
-        r#"SELECT DISTINCT "Id" FROM "Commands"."DomainEvents"
-        WHERE "BoundedContext"='IAccessControl' ORDER BY "Id""#,
-    )
-    .fetch_all(&mut *tx)
-    .await?;
-    if streams != ids {
+    if stream_ids(&mut tx).await? != ids {
         return Err("rebuild would change the set of subjects".into());
     }
+    // Verify every projection and audit before attempting the first correction.
+    verify_locked(&mut tx).await?;
     let mut counts = (0, 0);
     for id in ids {
         let (write, read) = preserve_subject(&mut tx, id, approved_sha256).await?;
@@ -207,34 +163,8 @@ async fn preserve_subject(db: &mut PgConnection, id: Uuid, digest: &str) -> Resu
     Ok((write.len(), read.len()))
 }
 
-// Read on the very same connection, including uncommitted corrections.
-async fn history(db: &mut PgConnection, id: Uuid) -> Result<Vec<DomainEventEntry>> {
-    Ok(sqlx::query(
-        r#"SELECT "Id","Version","CorrelationToken","BoundedContext","CommandName",
-        "SubjectName", COALESCE("ChangedValueObjectsJson"::text,'[]') AS changes,
-        COALESCE("Result",'') AS result,"CreatedAt" FROM "Commands"."DomainEvents"
-        WHERE "BoundedContext"='IAccessControl' AND "Id"=$1 ORDER BY "Version""#,
-    )
-    .bind(id)
-    .try_map(|row: sqlx::postgres::PgRow| {
-        Ok(DomainEventEntry {
-            id: row.try_get("Id")?,
-            version: row.try_get("Version")?,
-            correlation_token: row.try_get("CorrelationToken")?,
-            bounded_context: row.try_get("BoundedContext")?,
-            command_name: row.try_get("CommandName")?,
-            subject_name: row.try_get("SubjectName")?,
-            changed_value_objects_json: row.try_get("changes")?,
-            result: row.try_get("result")?,
-            created_at: row.try_get("CreatedAt")?,
-        })
-    })
-    .fetch_all(db)
-    .await?)
-}
-
-// Accept the old PascalCase read fixture only inside the pinned, offline
-// migration. Never interpret a previously ignored ExpiresAt as a new allow.
+// Only the pinned, offline migration rewrites a legacy target. A target with
+// its own expiry in either spelling is never a candidate for correction.
 fn normalize_legacy(mut raw: Value) -> Result<Value> {
     fn rename(value: &mut Value, names: &[(&str, &str)]) -> Result<()> {
         let fields = value.as_object_mut().ok_or("expected legacy object")?;
@@ -283,7 +213,7 @@ fn targets(raw: &Value) -> Result<Vec<(AccessTarget, bool)>> {
         .ok_or("expected targets array")?
         .iter()
         .map(|item| {
-            let missing = item.get("expiresAt").is_none();
+            let missing = item.get("expiresAt").is_none() && item.get("ExpiresAt").is_none();
             Ok((serde_json::from_value(item.clone())?, missing))
         })
         .collect()

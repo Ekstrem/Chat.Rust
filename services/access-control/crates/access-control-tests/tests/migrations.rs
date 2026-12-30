@@ -1,12 +1,14 @@
 use access_control_api::{build_app, build_services, AccessAuth};
-use access_control_domain::{AgentAccessAggregate, AgentAccessPolicy, Aggregate};
+use access_control_domain::{
+    AgentAccessAggregate, AgentAccessAnemicModel, AgentAccessPolicy, Aggregate, Throttle,
+};
 use access_control_internal_contracts::agent_access_id;
 use access_control_storage::{
     legacy_grants::{preserve, Mode, INVENTORY},
     PostgresAccessControlStore,
 };
 use axum::{body::Body, http::Request, Router};
-use dtf_seedworks::{AnemicModelRepository, CommandToAggregate};
+use dtf_seedworks::{AnemicModelRepository, CommandToAggregate, RebuildService};
 use http_body_util::BodyExt;
 use jsonwebtoken::{encode, EncodingKey, Header};
 use serde_json::{json, Value};
@@ -128,6 +130,219 @@ async fn snapshot(pool: &PgPool) -> Value {
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+// Imported .NET projections with their own deadlines, not the no-expiry fixture.
+// In the partial history only the last subject has an event in this database.
+async fn seed_pascal(pool: &PgPool, complete: bool) {
+    let store = store(pool);
+    store.migrate().await.unwrap();
+    let command = |name: &str, version| {
+        CommandToAggregate::commit(Uuid::new_v4(), name, "@LM@Source", version)
+    };
+    for i in 0..5 {
+        let role = format!("@S{i}");
+        let id = agent_access_id("Source", &role);
+        let expiry = 4_000_000_000_000_i64 + i;
+        let mut stream = vec![
+            Aggregate::create_instance(AgentAccessAnemicModel::default_empty(id)).grant_write(
+                &command("GrantWriteAccess", GRANTED),
+                "Source",
+                &role,
+                "@W@Remote",
+                expiry,
+                Some(Throttle::create_instance(7, 2, 5000, "@LM")),
+            ),
+        ];
+        let read_expiry = if i == 3 { GRANTED + 100 } else { expiry + 10 };
+        if i < 4 {
+            let subject =
+                Aggregate::create_instance(stream[0].business_operation_data().model().clone());
+            stream.push(subject.grant_read(
+                &command("GrantReadAccess", GRANTED + 1),
+                "Source",
+                &role,
+                "@R@Remote",
+                read_expiry,
+                None,
+            ));
+            let subject =
+                Aggregate::create_instance(stream[1].business_operation_data().model().clone());
+            if i == 1 {
+                stream.push(subject.revoke_write(
+                    &command("RevokeWriteAccess", GRANTED + 2),
+                    "Source",
+                    &role,
+                    "@W@Remote",
+                ));
+            } else if i == 2 {
+                stream.push(subject.revoke_read(
+                    &command("RevokeReadAccess", GRANTED + 2),
+                    "Source",
+                    &role,
+                    "@R@Remote",
+                ));
+            }
+        }
+        if complete || i == 4 {
+            for operation in &stream {
+                store
+                    .event_store()
+                    .save(&operation.try_event().unwrap())
+                    .await
+                    .unwrap();
+            }
+        }
+        let write = json!([{
+            "Target":"@W@Remote", "GrantedAt":GRANTED, "ExpiresAt":expiry,
+            "RevokedAt":(i == 1).then_some(GRANTED + 2),
+            "Throttle":{"MaxPerHour":7,"MaxPerWindow":2,"WindowMs":5000,"EscalationRole":"@LM"}
+        }]);
+        let read = if i < 4 {
+            json!([{"Target":"@R@Remote", "GrantedAt":GRANTED + 1, "ExpiresAt":read_expiry,
+                    "RevokedAt":(i == 2).then_some(GRANTED + 2), "Throttle":null}])
+        } else {
+            json!([])
+        };
+        sqlx::query(
+            r#"INSERT INTO "ReadModel"."agent_access"
+            ("Id","Product","Role","WriteTargets","ReadTargets","Delegations","Managers","Version")
+            VALUES ($1,'Source',$2,$3,$4,'[]','["@EX","@LM"]',$5)"#,
+        )
+        .bind(id)
+        .bind(role)
+        .bind(write)
+        .bind(read)
+        .bind(
+            stream
+                .last()
+                .unwrap()
+                .business_operation_data()
+                .model()
+                .version,
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn partial_pascal_history_stops_start_and_rebuild_before_cleanup() {
+    let (_, pool) = database(None).await;
+    seed_pascal(&pool, false).await;
+    let before = snapshot(&pool).await;
+    assert_eq!(before[1].as_array().unwrap().len(), 1);
+    let rows = store(&pool).read_store().list().await.unwrap();
+    assert_eq!(rows.len(), 5);
+    let targets: Vec<_> = rows
+        .iter()
+        .flat_map(|r| r.write_targets.iter().chain(&r.read_targets))
+        .collect();
+    assert_eq!(targets.len(), 9);
+    assert!(targets.iter().all(|t| t.expires_at > t.granted_at));
+    assert_eq!(targets.iter().filter(|t| t.revoked_at.is_some()).count(), 2);
+
+    // A sequence records even an attempted write rolled back by the caller.
+    sqlx::raw_sql(
+        r#"
+        CREATE SEQUENCE write_calls;
+        CREATE FUNCTION mark_write() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM nextval('write_calls'); RETURN NULL; END; $$;
+        CREATE TRIGGER access_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
+            ON "ReadModel"."agent_access" FOR EACH STATEMENT EXECUTE FUNCTION mark_write();
+        CREATE TRIGGER audit_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
+            ON "ReadModel"."delegation_audit" FOR EACH STATEMENT EXECUTE FUNCTION mark_write();
+        CREATE TRIGGER history_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
+            ON "Commands"."DomainEvents" FOR EACH STATEMENT EXECUTE FUNCTION mark_write();
+    "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(build_services(pool.clone(), pool.clone()).await.is_err());
+    assert_eq!(snapshot(&pool).await, before);
+    assert!(store(&pool).rebuild().await.is_err());
+    assert_eq!(snapshot(&pool).await, before);
+    assert!(store(&pool).rebuild_service().rebuild_all().await.is_err());
+    assert_eq!(snapshot(&pool).await, before);
+    let attempted: bool = sqlx::query_scalar("SELECT is_called FROM write_calls")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(
+        !attempted,
+        "write attempted before proving complete history"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn same_version_drift_and_duplicate_json_keys_are_not_rebuild_authority() {
+    let (_, pool) = database(None).await;
+    seed_pascal(&pool, true).await;
+    let original: Value = sqlx::query_scalar(
+        r#"SELECT "WriteTargets" FROM "ReadModel"."agent_access" WHERE "Role"='@S0'"#,
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut drift = original.clone();
+    drift[0]["ExpiresAt"] = json!(GRANTED + 1);
+    let mut duplicate = original.clone();
+    duplicate[0]["expiresAt"] = original[0]["ExpiresAt"].clone();
+    let mut limits = original;
+    limits[0]["Throttle"]["maxPerHour"] = json!(7);
+    for changed in [drift, duplicate, limits] {
+        sqlx::query(
+            r#"UPDATE "ReadModel"."agent_access" SET "WriteTargets"=$1 WHERE "Role"='@S0'"#,
+        )
+        .bind(changed)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = snapshot(&pool).await;
+        assert!(build_services(pool.clone(), pool.clone()).await.is_err());
+        assert!(store(&pool).rebuild().await.is_err());
+        assert_eq!(snapshot(&pool).await, before);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn complete_pascal_history_keeps_limits_expiry_and_revocations() {
+    let (_, pool) = database(None).await;
+    seed_pascal(&pool, true).await;
+    let before = snapshot(&pool).await;
+    let store = store(&pool);
+    let rows = store.read_store().list().await.unwrap();
+    for rebuilt in [false, true] {
+        if rebuilt {
+            assert_eq!(store.rebuild().await.unwrap(), 11);
+            assert_eq!(store.read_store().list().await.unwrap(), rows);
+        }
+        let services = build_services(pool.clone(), pool.clone()).await.unwrap();
+        let app = build_app(services, AccessAuth::required(KEY).unwrap()).unwrap();
+        assert!(
+            verdict(
+                &app,
+                "@S0",
+                "write",
+                "W",
+                "&currentHourCount=6&currentWindowCount=1"
+            )
+            .await
+        );
+        assert!(!verdict(&app, "@S0", "write", "W", "&currentHourCount=7").await);
+        assert!(!verdict(&app, "@S0", "write", "W", "&currentWindowCount=2").await);
+        assert!(!verdict(&app, "@S0", "write", "W", "&now=4000000000000").await);
+        assert!(verdict(&app, "@S0", "read", "R", "").await);
+        assert!(!verdict(&app, "@S1", "write", "W", "").await);
+        assert!(!verdict(&app, "@S2", "read", "R", "").await);
+        assert!(!verdict(&app, "@S3", "read", "R", "").await);
+        assert_eq!(snapshot(&pool).await, before);
+    }
 }
 
 async fn verdict(app: &Router, role: &str, action: &str, target: &str, extra: &str) -> bool {

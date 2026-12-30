@@ -6,6 +6,7 @@ mod postgres_event_store;
 mod postgres_projection;
 mod postgres_read;
 mod projection;
+mod recovery;
 
 pub use event_serializer::AccessEventSerializer;
 pub use postgres_event_store::{
