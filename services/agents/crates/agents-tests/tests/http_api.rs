@@ -1,7 +1,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agents_api::{
-    build_app, build_postgres_app, build_postgres_app_with_mode, build_services, AgentsAuth,
+    build_app, build_postgres_app, build_postgres_app_with_mode, build_postgres_host_with_mode,
+    build_services, AgentsAuth,
 };
 use agents_domain::AgentsContractMode;
 use agents_internal_contracts::agent_id;
@@ -291,6 +292,36 @@ async fn missing_identity_deregister_defaults_to_split_400_and_legacy_200_withou
             .unwrap();
         assert_eq!(count, 0, "unexpected rows in {table}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn postgres_host_deep_health_probes_both_pools_independently() {
+    let url = database_url().await;
+    let command_pool = PgPool::connect(&url).await.unwrap();
+    let read_pool = PgPool::connect(&url).await.unwrap();
+    let (app, _) = build_postgres_host_with_mode(
+        command_pool,
+        read_pool.clone(),
+        AgentsAuth::required(KEY).unwrap(),
+        AgentsContractMode::Split,
+    )
+    .await
+    .unwrap();
+
+    let (status, body, _) = get(&app, "/health/deep", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["checks"]["postgres_command"]["status"], "ok");
+    assert_eq!(body["checks"]["postgres_read"]["status"], "ok");
+
+    read_pool.close().await;
+    let (status, body, _) = get(&app, "/health/deep", None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["status"], "degraded");
+    assert_eq!(body["checks"]["postgres_command"]["status"], "ok");
+    assert_eq!(body["checks"]["postgres_read"]["status"], "fail");
+    assert_eq!(get(&app, "/health", None).await.0, StatusCode::OK);
 }
 
 #[tokio::test]

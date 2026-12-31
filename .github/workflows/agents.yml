@@ -122,6 +122,15 @@ jobs:
       ARCHIVE_SHA: ${{ needs.image.outputs.archive_sha }}
       INDEX_DIGEST: ${{ needs.image.outputs.index_digest }}
     services:
+      # The incident used PG16. Keep all existing PG17 checks on both platforms.
+      startup16:
+        image: ${{ matrix.arch == 'amd64' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: ${{ env.PGPASSWORD }}
+        ports: [5416:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 2s --health-timeout 2s --health-retries 30
       postgres:
         image: postgres:17-alpine
         env:
@@ -304,6 +313,48 @@ jobs:
           python3 -B tools/check_agents_replay.py --isolated-runner --dotnet "$REFERENCE_DLL" \
             --legacy-rust "$RUNNER_TEMP/agents-prior/debug/agents-api" \
             --rust "$RUNNER_TEMP/release/agents-api" --pg-bin "$(pg_config --bindir)"
+      - name: Fetch the cold-start baseline separately from the mixed-history writer
+        if: matrix.arch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat.Rust
+          ref: bc74fd7c5587fa38b2e32074dbe455042fa3169e
+          path: previous/startup-base
+          sparse-checkout: services/agents
+          persist-credentials: false
+      - name: Build the PG16 baseline as test input only
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 10
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          test "$(git -C previous/startup-base rev-parse HEAD)" = bc74fd7c5587fa38b2e32074dbe455042fa3169e
+          test "$(git -C previous/startup-base rev-parse HEAD:services/agents)" = 42f62d2a86ec633a027704f22303601921502f32
+          test "$(git -C previous/DigiTFactory.Rust.Libraries rev-parse HEAD)" = 53c806b236cda8874f72b644e75410f6c986dc13
+          cargo build --manifest-path previous/startup-base/services/agents/Cargo.toml --locked \
+            --target-dir "$RUNNER_TEMP/agents-startup-base" -p agents-api --bin agents-api
+      - name: PG16 baseline — reproduce bc74fd7c refusal before HTTP and deep health 404
+        if: matrix.arch == 'amd64'
+        id: baseline16
+        timeout-minutes: 5
+        env:
+          DTF_TEST_POSTGRES: postgres://postgres:${{ env.PGPASSWORD }}@127.0.0.1:5416/postgres?sslmode=disable
+        run: >-
+          python3 -B tools/check_agents_replay.py --isolated-runner --check-startup16 baseline
+          --rust "$RUNNER_TEMP/agents-startup-base/debug/agents-api" --dotnet "$REFERENCE_DLL"
+          --pg-bin "$(pg_config --bindir)"
+      - name: PG16 candidate — verify exact causes, unchanged state, deep health and rollback
+        if: "!cancelled() && matrix.arch == 'amd64' && (steps.baseline16.outcome == 'success' || steps.baseline16.outcome == 'failure')"
+        timeout-minutes: 5
+        env:
+          DTF_TEST_POSTGRES: postgres://postgres:${{ env.PGPASSWORD }}@127.0.0.1:5416/postgres?sslmode=disable
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/release" && sha256sum --check agents-api.sha256)
+          python3 -B tools/check_agents_replay.py --isolated-runner --check-startup16 candidate \
+            --rust "$RUNNER_TEMP/release/agents-api" --dotnet "$REFERENCE_DLL" --pg-bin "$(pg_config --bindir)"
       - uses: actions/upload-artifact@v4
         if: matrix.arch == 'amd64'
         with:
