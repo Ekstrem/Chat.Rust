@@ -10,11 +10,13 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
 from threading import Barrier
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -699,6 +701,27 @@ class Differential:
         return self.final_counts()
 
 
+def ci_failure(error, diff):
+    # Only emit code locations and bounded test diagnostics. Error messages,
+    # process logs, response bodies and database arguments can contain secrets.
+    frames = [f'{f.name}:{f.lineno}' for f in traceback.extract_tb(error.__traceback__)
+              if f.filename == __file__ and f.name.isidentifier()]
+    case = diff.cases[-1] if diff.cases else {}
+    fields = [type(error).__name__, '/'.join(frames[-4:]), f'cases={len(diff.cases)}']
+    for key in ('name', 'match', 'dotnetStatus', 'rustStatus', 'dotnetCode', 'rustCode',
+                'dotnetCount', 'rustCount', 'restParity'):
+        value = str(case.get(key, ''))
+        if re.fullmatch('[a-zA-Z0-9_-]{1,80}', value):
+            fields.append(f'{key}={value}')
+    if 'statuses' in case and all(type(n) is int for n in case['statuses']):
+        fields.append('statuses=' + '/'.join(map(str, case['statuses'])))
+    for item in diff.processes:
+        code = item['process'].poll()
+        if code is not None:
+            fields.append(f"{item['name']}Exit={code}")
+    print('::error title=Agents differential::' + ' '.join(fields), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dotnet", required=True, help="Agents.Api.dll or executable")
@@ -711,6 +734,7 @@ def main():
     args = parser.parse_args()
     diff = Differential(args)
     receipt = {"result": "fail", "cases": diff.cases}
+    on_actions = os.environ.get('GITHUB_ACTIONS') == 'true'
     failure = None
     exit_code = 1
     try:
@@ -719,6 +743,8 @@ def main():
         receipt = {"result": "pass", "cases": diff.cases, "databaseCounts": counts}
         exit_code = 0
     except Exception as error:
+        if on_actions:
+            ci_failure(error, diff)
         failure = f"{type(error).__name__}: {error}"
         receipt = {"result": "fail", "error": failure, "cases": diff.cases}
         if diff.last_counts:
@@ -727,6 +753,8 @@ def main():
         try:
             diff.cleanup()
         except Exception as error:
+            if on_actions:
+                ci_failure(error, diff)
             cleanup_failure = f"Cleanup failure: {error}"
             failure = f"{failure}; {cleanup_failure}" if failure else cleanup_failure
             receipt["result"] = "fail"
@@ -737,9 +765,12 @@ def main():
         (args.out / "agents-differential.json").write_text(
             json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if exit_code:
-        print(failure, file=sys.stderr)
-        diff.print_logs()
+        if not on_actions:
+            print(failure, file=sys.stderr)
+            diff.print_logs()
     else:
+        if on_actions:
+            print(f'::notice title=Agents differential::{len(diff.cases)} cases, counts={EXPECTED_COUNTS}')
         print(f"PASS Agents differential: {EXPECTED_COUNTS}; receipt={args.out / 'agents-differential.json'}")
     return exit_code
 

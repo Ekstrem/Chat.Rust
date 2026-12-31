@@ -1,0 +1,65 @@
+name: Publish verified OCI
+
+on:
+  workflow_call:
+    inputs:
+      service: {type: string, required: true}
+      artifact: {type: string, required: true}
+      archive_sha: {type: string, required: true}
+      index_digest: {type: string, required: true}
+
+jobs:
+  copy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Ekstrem/Chat.Rust'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SERVICE: ${{ inputs.service }}
+      ARTIFACT: ${{ inputs.artifact }}
+      ARCHIVE_SHA: ${{ inputs.archive_sha }}
+      INDEX_DIGEST: ${{ inputs.index_digest }}
+    steps:
+      # No source checkout or build in the only job with package write permission.
+      - name: Require exact output from the current run
+        run: |
+          set -euo pipefail
+          [[ "$SERVICE" =~ ^(agents|access-control|board|messages)$ && "$ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARCHIVE_SHA" =~ ^[0-9a-f]{64}$ && "$INDEX_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ inputs.artifact }}
+          merge-multiple: true
+      - name: Check both architectures and the exact archive before login
+        run: |
+          set -euo pipefail
+          printf '%s  release.oci.tar\n' "$ARCHIVE_SHA" | sha256sum --check
+          sudo apt-get update && sudo apt-get install --yes skopeo
+          skopeo inspect --raw oci-archive:release.oci.tar > verified-index.json
+          test "sha256:$(sha256sum verified-index.json | cut -d' ' -f1)" = "$INDEX_DIGEST"
+          jq -e --arg service "$SERVICE" --arg sha "$GITHUB_SHA" --arg index "$INDEX_DIGEST" --slurpfile ref verified-index.json '
+            .service == $service and .indexDigest == $index and
+            ([.images[].platform] == ["linux/amd64", "linux/arm64"]) and
+            all(.images[]; .chatRustRevision == $sha) and
+            ([.images[].manifestDigest] == [$ref[0].manifests[] | select(.platform.os == "linux") | .digest])' release.json
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy without rebuilding and read back by digest and tag
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/ekstrem/agentscommunication/$SERVICE"
+          tag="$repo:sha-${GITHUB_SHA::7}"
+          skopeo copy --all --preserve-digests oci-archive:release.oci.tar "docker://$tag"
+          skopeo inspect --raw "docker://$repo@$INDEX_DIGEST" | cmp - verified-index.json
+          skopeo inspect --raw "docker://$tag" | cmp - verified-index.json
+          echo "Verified $repo@$INDEX_DIGEST from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          # A copy is not a BuildKit push. Bind the readbacks to this exact
+          # Actions attempt and the artifact already checked by image / readback.
+          printf '::notice title=Chat OCI publication v1::sha=%s run=%s attempt=%s artifact=%s tag=%s index=%s\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$ARTIFACT" "$tag" "$INDEX_DIGEST"

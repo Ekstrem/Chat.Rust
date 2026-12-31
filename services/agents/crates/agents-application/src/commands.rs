@@ -3,7 +3,7 @@ use std::sync::Arc;
 use agents_domain::{AgentAnemicModel, AgentResult, Agents};
 use agents_domain_services::{AggregateCompletion, AggregateProvider};
 use agents_internal_contracts::{agent_id, AgentOperationResult};
-use agents_storage::{AgentSessionReservationStore, PostgresAgentsReadStore};
+use agents_storage::{AgentSessionReservationStore, BindingChange, PostgresAgentsReadStore};
 use dtf_seedworks::{
     AnemicModelRepository, CommandToAggregate, DomainOperationResult, RepositoryError,
 };
@@ -73,21 +73,31 @@ impl AgentCommands {
         &self,
         command: AgentCommand,
     ) -> Result<AgentOperationResult, RepositoryError> {
+        let change = self.read_store.binding_change().await;
         let token = correlation_token(&command);
         if let Some(existing) = self.repository.get_by_correlation_token(token).await? {
+            // Idempotency acknowledges the command, not the state of the read store.
             return Ok(success(existing.id, Vec::new()));
         }
 
-        match command {
-            AgentCommand::Register(request) => self.register(request).await,
-            AgentCommand::Deregister(request) => self.deregister(request).await,
-            AgentCommand::Remove(request) => self.remove(request).await,
-        }
+        // The bus publishes on its own task. Once admitted, keep the same lock
+        // through completion and release even if the HTTP caller disconnects.
+        let commands = self.clone();
+        tokio::spawn(async move {
+            match command {
+                AgentCommand::Register(request) => commands.register(request, change).await,
+                AgentCommand::Deregister(request) => commands.deregister(request, change).await,
+                AgentCommand::Remove(request) => commands.remove(request, change).await,
+            }
+        })
+        .await
+        .map_err(|error| RepositoryError::Failure(error.to_string()))?
     }
 
     async fn register(
         &self,
         request: RegisterCommand,
+        mut change: BindingChange,
     ) -> Result<AgentOperationResult, RepositoryError> {
         let id = agent_id(&request.product, &request.role);
         let bound_to_another = self.read_store.list(None).await?.into_iter().any(|row| {
@@ -99,11 +109,21 @@ impl AgentCommands {
             return Ok(fail_one(SESSION_CONFLICT));
         }
 
-        let reservation = self
+        change.begin(&request.product)?;
+        let reservation = match self
             .reservations
             .try_reserve(&request.product, &request.role, &request.session_id)
-            .await?;
+            .await
+        {
+            Ok(reservation) => reservation,
+            Err(error) => {
+                // No aggregate operation started. The join still checks reservations.
+                change.unchanged();
+                return Err(error);
+            }
+        };
         if !reservation.success {
+            change.unchanged();
             return Ok(fail_one(SESSION_CONFLICT));
         }
 
@@ -111,7 +131,7 @@ impl AgentCommands {
             Ok(value) => value,
             Err(error) => {
                 return self
-                    .recover_register(&request, reservation.previous_session_id, error)
+                    .recover_register(&request, reservation.previous_session_id, error, change)
                     .await;
             }
         };
@@ -134,6 +154,7 @@ impl AgentCommands {
                     &request,
                     reservation.previous_session_id,
                     RepositoryError::Failure(error.to_string()),
+                    change,
                 )
                 .await;
         }
@@ -147,8 +168,10 @@ impl AgentCommands {
                     reservation.previous_session_id.as_deref(),
                 )
                 .await?;
+            change.unchanged();
             return Ok(failure(result.reasons().to_vec()));
         }
+        change.registered(id, result.business_operation_data().model().version);
         Ok(success(id, with_warning(&result, warning)))
     }
 
@@ -157,6 +180,7 @@ impl AgentCommands {
         request: &RegisterCommand,
         previous_session_id: Option<String>,
         error: RepositoryError,
+        change: BindingChange,
     ) -> Result<AgentOperationResult, RepositoryError> {
         if let Some(existing) = self
             .repository
@@ -173,12 +197,14 @@ impl AgentCommands {
                 previous_session_id.as_deref(),
             )
             .await?;
+        change.unchanged();
         Err(error)
     }
 
     async fn deregister(
         &self,
         request: DeregisterCommand,
+        mut change: BindingChange,
     ) -> Result<AgentOperationResult, RepositoryError> {
         let id = agent_id(&request.product, &request.role);
         let (aggregate, completion) = self.provider.get_aggregate_with_completion(id).await?;
@@ -189,9 +215,10 @@ impl AgentCommands {
             request.correlation_token,
             request.version,
         );
+        change.begin(&request.product)?;
         let result = aggregate.deregister_session(&command);
         self.complete_release(
-            id,
+            change,
             request.correlation_token,
             &request.product,
             &request.role,
@@ -205,6 +232,7 @@ impl AgentCommands {
     async fn remove(
         &self,
         request: RemoveCommand,
+        mut change: BindingChange,
     ) -> Result<AgentOperationResult, RepositoryError> {
         let id = agent_id(&request.product, &request.role);
         let (aggregate, completion) = self.provider.get_aggregate_with_completion(id).await?;
@@ -215,9 +243,10 @@ impl AgentCommands {
             request.correlation_token,
             request.version,
         );
+        change.begin(&request.product)?;
         let result = aggregate.remove_agent(&command);
         self.complete_release(
-            id,
+            change,
             request.correlation_token,
             &request.product,
             &request.role,
@@ -231,7 +260,7 @@ impl AgentCommands {
     #[allow(clippy::too_many_arguments)]
     async fn complete_release(
         &self,
-        id: Uuid,
+        change: BindingChange,
         correlation_token: Uuid,
         product: &str,
         role: &str,
@@ -245,18 +274,23 @@ impl AgentCommands {
                 .get_by_correlation_token(correlation_token)
                 .await?
             {
+                // The event exists, but its notification or release is unconfirmed.
                 return Ok(success(existing.id, Vec::new()));
             }
+            change.unchanged();
             return Err(RepositoryError::Failure(error.to_string()));
         }
 
         if result.result() == DomainOperationResult::Exception {
+            change.unchanged();
             return Ok(failure(result.reasons().to_vec()));
         }
-        if result.business_operation_data().model().root.has_identity() {
+        let model = result.business_operation_data().model();
+        if model.root.has_identity() {
             self.reservations.release(product, role).await?;
         }
-        Ok(success(id, with_warning(&result, warning)))
+        change.released(model.id);
+        Ok(success(model.id, with_warning(&result, warning)))
     }
 }
 

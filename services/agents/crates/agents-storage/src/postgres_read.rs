@@ -1,22 +1,99 @@
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+
 use agents_internal_contracts::AgentReadModel;
 use dtf_readrepo_postgres::map_sqlx_error;
 use dtf_seedworks::RepositoryError;
 use sqlx::{PgPool, Postgres, Row};
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use uuid::Uuid;
 
-const SELECT_AGENT: &str = r#"SELECT
+pub(crate) const SELECT_AGENT: &str = r#"SELECT
     "Id", "Product", "Role", "SessionId", "RegisteredAt", "State", "Version"
     FROM "ReadModel"."agents""#;
 
 #[derive(Clone)]
 pub struct PostgresAgentsReadStore {
     pool: PgPool,
+    binding_changes: Arc<RwLock<BindingState>>,
+}
+
+#[derive(Default)]
+struct BindingState {
+    versions: HashMap<Uuid, i64>,
+    unconfirmed: HashSet<String>,
+}
+
+impl BindingState {
+    fn check(&self, product: &str) -> Result<(), RepositoryError> {
+        if self.unconfirmed.contains(product) {
+            return Err(RepositoryError::Failure(
+                "Agents binding change incomplete; offline audit required".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A durable command can leave the projection and reservation agreeing on the
+/// *former* owner. Dropping an unfinished change must not certify that snapshot.
+pub struct BindingChange {
+    state: OwnedRwLockWriteGuard<BindingState>,
+    pending: Option<String>,
+}
+
+impl BindingChange {
+    pub fn begin(&mut self, product: &str) -> Result<(), RepositoryError> {
+        self.state.check(product)?;
+        self.pending = Some(product.to_owned());
+        Ok(())
+    }
+
+    pub fn unchanged(mut self) {
+        self.pending = None;
+    }
+
+    pub fn registered(mut self, id: Uuid, version: i64) {
+        self.state.versions.insert(id, version);
+        self.pending = None;
+    }
+
+    pub fn released(mut self, id: Uuid) {
+        self.state.versions.remove(&id);
+        self.pending = None;
+    }
+}
+
+impl Drop for BindingChange {
+    fn drop(&mut self) {
+        // Still under the write lock. Only a fresh, audited startup can clear a gap.
+        if let Some(product) = self.pending.take() {
+            self.state.unconfirmed.insert(product);
+        }
+    }
 }
 
 impl PostgresAgentsReadStore {
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            binding_changes: Arc::default(),
+        }
     }
+
+    // In the single writer, serialize reserve → durable event → release with
+    // snapshots, but never block the asynchronous projector. A → B → A may
+    // restore an identical reservation before the new RegisteredAt is visible.
+    pub async fn binding_change(&self) -> BindingChange {
+        BindingChange {
+            state: self.binding_changes.clone().write_owned().await,
+            pending: None,
+        }
+    }
+
     pub fn pool(&self) -> &PgPool {
         &self.pool
     }
@@ -79,12 +156,41 @@ impl PostgresAgentsReadStore {
         &self,
         product: &str,
     ) -> Result<Vec<AgentReadModel>, RepositoryError> {
-        let rows = sqlx::query(&format!(
-            "{SELECT_AGENT} WHERE \"Product\" = $1 AND \"State\" = 'Bound' AND \"SessionId\" IS NOT NULL AND \"RegisteredAt\" IS NOT NULL ORDER BY \"Role\""
-        ))
-            .bind(product).fetch_all(&self.pool).await
-            .map_err(|error| map_sqlx_error("list Agent session bindings", error))?;
-        rows.into_iter().map(decode_agent).collect()
+        // Reservations are only a consistency check, never the source of a
+        // session DTO. A missing row on either side invalidates the WHOLE set.
+        tokio::time::timeout(Duration::from_millis(750), async {
+            loop {
+                let state = self.binding_changes.read().await;
+                state.check(product)?;
+                let rows = sqlx::query(
+                    r#"SELECT a.*,
+                    a."Id" IS NULL OR r."Role" IS NULL OR a."RegisteredAt" IS NULL
+                    OR btrim(a."SessionId") = '' AS stale
+                    FROM (SELECT * FROM "ReadModel"."agents"
+                          WHERE "Product" = $1 AND "State" = 'Bound') a
+                    FULL JOIN (SELECT * FROM "ReadModel"."agent_session_reservations"
+                               WHERE "Product" = $1) r
+                    USING ("Product", "Role", "SessionId") ORDER BY a."Role""#,
+                )
+                .bind(product)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| map_sqlx_error("list Agent session bindings", error))?;
+                if rows.iter().all(|row| {
+                    !row.get::<bool, _>("stale")
+                        && state
+                            .versions
+                            .get(&row.get::<Uuid, _>("Id"))
+                            .is_none_or(|v| row.get::<i64, _>("Version") == *v)
+                }) {
+                    return rows.into_iter().map(decode_agent).collect();
+                }
+                drop(state);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .map_err(|_| RepositoryError::Failure("Agents snapshot not ready".into()))?
     }
 }
 
@@ -140,7 +246,7 @@ pub(crate) async fn clear_agents(pool: &PgPool) -> Result<(), RepositoryError> {
     Ok(())
 }
 
-fn decode_agent(row: sqlx::postgres::PgRow) -> Result<AgentReadModel, RepositoryError> {
+pub(crate) fn decode_agent(row: sqlx::postgres::PgRow) -> Result<AgentReadModel, RepositoryError> {
     let decode = |error| map_sqlx_error("decode Agent", error);
     Ok(AgentReadModel {
         id: row.try_get("Id").map_err(decode)?,

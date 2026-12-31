@@ -261,6 +261,57 @@ async fn reservation_race_rollback_and_release_follow_dotnet_semantics() {
 
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn retry_of_old_rust_row_keeps_original_jsonb_sequence_and_live_stream() {
+    let store = PostgresAgentsStore::connect(&database_url().await)
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let entries = golden_entries();
+    let registered =
+        AgentRegistryFactory::from_entry(&entries[0], &agents_value_object_serializer(), None)
+            .unwrap()
+            .unwrap();
+    let pool = store.read_store().pool();
+    let original = serde_json::to_value(&registered).unwrap();
+    assert_eq!(original["product"], "Chat");
+    let sequence: i64 = sqlx::query_scalar(
+        r#"INSERT INTO "ReadModel"."registry_events" ("Id", "Payload") VALUES ($1, $2) RETURNING "Sequence""#,
+    ).bind(registered.event_id).bind(&original).fetch_one(pool).await.unwrap();
+
+    let registry = store.registry();
+    let mut live = store.registry_hub().subscribe();
+    let retry = registry.append(&registered).await.unwrap();
+    assert_eq!(retry.sequence, sequence);
+    assert_eq!(retry.event, registered);
+    assert!(matches!(
+        live.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    let deregistered = AgentRegistryFactory::from_deregister(&entries[1], "Chat").unwrap();
+    let next = registry.append(&deregistered).await.unwrap();
+    assert_eq!(live.try_recv().unwrap(), next);
+    assert_eq!(
+        registry.replay_after(None, "Chat").await.unwrap(),
+        [retry, next]
+    );
+    assert!(registry
+        .replay_after(None, "chat")
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(registry.count().await.unwrap(), 2);
+    let unchanged: (i64, serde_json::Value) = sqlx::query_as(
+        r#"SELECT "Sequence", "Payload" FROM "ReadModel"."registry_events" WHERE "Id" = $1"#,
+    )
+    .bind(registered.event_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(unchanged, (sequence, original));
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn registry_is_idempotent_and_rebuild_preserves_crash_gap_and_reservations() {
     let store = PostgresAgentsStore::connect(&database_url().await)
         .await

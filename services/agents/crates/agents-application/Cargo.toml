@@ -13,4 +13,5 @@ agents-internal-contracts = { path = "../agents-internal-contracts" }
 agents-storage = { path = "../agents-storage" }
 dtf-eventbus-inmemory.workspace = true
 dtf-seedworks.workspace = true
+tokio.workspace = true
 uuid.workspace = true

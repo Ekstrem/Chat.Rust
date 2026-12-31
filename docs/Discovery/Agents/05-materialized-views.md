@@ -32,7 +32,17 @@ Incremental `AgentEventHandler` и `AgentEventProjector` используют о
 
 ## ReadModel.agent_session_reservations — не MV
 
-Command-side таблица с PK `(Product,Role)`, UNIQUE `(SessionId)`, `RegisteredAt bigint`. Обеспечивает атомарную глобальную уникальность активной session до aggregate/publish. Query handlers её не читают; DTO из неё не собираются. Подробный rollback/release protocol — [02-aggregate-design-canvas.md](02-aggregate-design-canvas.md).
+Command-side таблица с PK `(Product,Role)`, UNIQUE `(SessionId)`, `RegisteredAt bigint`. Обеспечивает атомарную глобальную уникальность активной session до aggregate/publish. Rust проверяет по ней полноту `session-bindings`, но не собирает DTO из резервов. Время резерва не является временем регистрации. Подробный rollback/release protocol — [02-aggregate-design-canvas.md](02-aggregate-design-canvas.md).
+
+## Восстановление при старте Rust
+
+До подписки на события и открытия порта `prepare_for_serving` фиксирует историю `IAgents` и блокирует запись в три таблицы чтения. Проверяет потоки по `Id` и результирующей `Version`, корневую пару, уведомления и их порядок внутри каждого потока. Для `RemoveAgent` уведомления нет. Существующая строка должна точно совпасть с состоянием на своей версии. Активные тройки `(Product, Role, SessionId)` должны совпасть с резервами в обе стороны.
+
+Только после сверки всех потоков старые и отсутствующие строки `agents` догоняются в одной транзакции. При передаче сессии предыдущий владелец освобождает её внутри той же транзакции. Журналы, курсоры и резервы не изменяются; повторной публикации нет. Необъяснимая строка, потеря уведомления или конфликт владельцев останавливают запуск до исправлений и до старого шага устранения дублей. Это восстановление отставшей проекции, не импорт повреждённой истории.
+
+При одном писателе команды и выдача снимка синхронизированы от резерва до завершения команды, но не блокируют сам проектор. Один SQL-снимок сверяет все `Bound` и резервы продукта. Версия последней регистрации защищает также от возврата к прежнему `SessionId` с новым временем. До сходимости ответ временно недоступен, см. [Query API](04-query-api.md).
+
+Совпадение резерва с `Bound` недостаточно: после записи снятия в `DomainEvents` обе строки могут ещё указывать на прежнего владельца. Поэтому принятая команда удерживает блокировку до завершения публикации и работы с резервом даже при отключении клиента. Если изменение осталось неподтверждённым, процесс закрывает снимок и новые изменения для этого продукта. Повтор по известному токену подтверждает только запись команды и ничего не дописывает. Отказ до записи с подтверждённым откатом оставляет прежнее назначение доступным. При следующем запуске доверие устанавливается заново по полной сверке, а не по таймеру или факту перезапуска.
 
 ## ReadModel.registry_events — durable SSE log
 
@@ -40,7 +50,11 @@ Command-side таблица с PK `(Product,Role)`, UNIQUE `(SessionId)`, `Regis
 |---|---|
 | `Id uuid` | PK, детерминированный `AgentRegistryEvent.EventId`; SSE `id:` |
 | `Sequence bigint identity` | UNIQUE; только порядок replay, не передаётся как SSE id |
-| `Payload jsonb` | `AgentRegistryEvent`, camelCase в SSE |
+| `Payload jsonb` | Новые записи — PascalCase для Npgsql; в SSE v1 остаётся camelCase |
+
+`RegistryEventLog.get` (включая `Last-Event-ID` и повторный append) и `replay_after` читают и PascalCase .NET, и camelCase прежнего Rust. Курсор задаёт позицию в общем журнале. Из следующих записей SQL выбирает только точное совпадение `COALESCE("Payload"->>'Product', "Payload"->>'product')` с запрошенным продуктом, в порядке `Sequence`. Два написания одного поля в одной записи считаются ошибкой при десериализации.
+
+Отдельное представление JSONB не меняет [SSE v1](04-query-api.md): и live, и replay используют тот же DTO из девяти полей. Конфликт по `Id` возвращает исходную запись без изменения `Payload` и `Sequence` и без повторной публикации. Миграции истории нет; [ограничение при откате](ROLLBACK.md) относится к уже существующим записям старого Rust.
 
 Поддержаны только:
 
@@ -63,7 +77,7 @@ Aggregate success with diff
 
 1. **Crash после (1), до (2):** DomainEvent есть, registry event отсутствует. Retry по CorrelationToken завершается ранним success и не вызывает handler, поэтому gap сам не чинится. Rebuild MV не перестраивает registry log.
 2. **Crash после (2), до (3):** durable row есть, live subscriber событие пропускает; reconnect с последним известным Last-Event-ID может replay-нуть row.
-3. **Deregister product lookup:** durable handler ищет product в async `agents` MV. Если предыдущая projection ещё не видна, registry deregister пропускается с warning; DomainEvent остаётся сохранённым.
+3. **Deregister product lookup:** если первая проекция ещё не видна, Rust получает продукт потока из уже сохранённой истории. Иначе при раннем снятии или смене можно пропустить уведомление.
 4. **Open actor drift:** при повторном register Root отсутствует в diff; Role может быть взята из SubjectName actor, а не target. Anonymous/cross-role open command поэтому может дать пустую/чужую Role в registry payload. Existing tests bypass-actor этого не покрывают.
 5. **Remove:** reservation освобождается и MV позже станет Removed, но SSE/registry tombstone отсутствует; только batch resync показывает исчезновение активной привязки.
 

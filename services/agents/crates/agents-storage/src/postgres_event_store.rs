@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use agents_domain::{AgentAnemicModel, Agents, SessionBinding};
+use agents_domain::{AgentAnemicModel, Agents};
 use agents_domain_services::agents_value_object_serializer;
 use async_trait::async_trait;
 use dtf_commandrepo_postgres::{
@@ -61,56 +61,50 @@ impl PostgresAgentEventStoreHandler {
         &self,
         event: &DomainEventData<Agents>,
     ) -> Result<(), EventHandlerError> {
+        // A no-op can carry the previous command but has no binding delta.
+        if !event.changed_value_objects.contains_key("SessionBinding") {
+            return Ok(());
+        }
         let entry = DomainEventEntry::from_event(event, &self.serializer)
             .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
-        let registry_event = if event.command.command_name == "RegisterSession"
-            && event.changed_value_objects.contains_key("SessionBinding")
+        // A second command may commit before even the first MV exists. The
+        // actor is not necessarily the target. Resolve the product by stream.
+        let product = if let Some(root) = event.changed_value_objects.get("Root") {
+            root.downcast_ref::<agents_domain::AgentRoot>()
+                .map(|root| root.product.clone())
+        } else if let Some(product) = self
+            .registry
+            .find_product_by_agent_id(entry.id)
+            .await
+            .map_err(|error| EventHandlerError::Failure(error.to_string()))?
         {
-            let mut product = None;
-            if !event.changed_value_objects.contains_key("Root") {
-                if let Some(binding) = event
-                    .changed_value_objects
-                    .get("SessionBinding")
-                    .and_then(|value| value.downcast_ref::<SessionBinding>())
-                {
-                    product = self
-                        .registry
-                        .find_product_by_reserved_session(
-                            &event.command.subject_name,
-                            &binding.session_id,
-                        )
-                        .await
-                        .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
-                }
-                if product.is_none() {
-                    product = self
-                        .registry
-                        .find_product_by_agent_id(event.id)
-                        .await
-                        .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
-                }
-            }
-            AgentRegistryFactory::from_entry(&entry, &self.serializer, product.as_deref())
-                .map_err(|error| EventHandlerError::Failure(error.to_string()))?
-        } else if event.command.command_name == "DeregisterSession" {
-            let product = self
-                .registry
-                .find_product_by_agent_id(event.id)
-                .await
-                .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
-            product
-                .as_deref()
-                .filter(|product| !product.trim().is_empty())
-                .and_then(|product| AgentRegistryFactory::from_deregister(&entry, product))
+            Some(product)
         } else {
-            None
-        };
-        if let Some(registry_event) = registry_event {
-            self.registry
-                .append(&registry_event)
+            let history = self
+                .store
+                .load_entries_through_version(entry.id, entry.version)
                 .await
                 .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
+            AgentEventSerializer::rehydrate(&history, &self.serializer)
+                .map_err(|error| EventHandlerError::Failure(error.to_string()))?
+                .map(|state| state.root.product)
+        };
+        let notification = match entry.command_name.as_str() {
+            "RegisterSession" => {
+                AgentRegistryFactory::from_entry(&entry, &self.serializer, product.as_deref())
+                    .map_err(|error| EventHandlerError::Failure(error.to_string()))?
+            }
+            "DeregisterSession" => product
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .and_then(|value| AgentRegistryFactory::from_deregister(&entry, value)),
+            _ => return Ok(()),
         }
+        .ok_or_else(|| EventHandlerError::Failure("missing Agent registry binding".into()))?;
+        self.registry
+            .append(&notification)
+            .await
+            .map_err(|error| EventHandlerError::Failure(error.to_string()))?;
         Ok(())
     }
 }
