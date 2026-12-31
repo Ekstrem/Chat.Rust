@@ -4,9 +4,9 @@
 Run only on an isolated runner: the Rust binary listens on all interfaces. No live
 service URLs or existing application databases are accepted. Unlike the two-DB
 differential, this checks the actual persisted payloads, not just HTTP wire parity.
---check-restart checks lagging projections, rejected writes and drain after disconnect.
+--check-restart checks lagging projections and live recovery after rejected writes.
 --check-registry-failure checks live bindings on notification and reservation failures.
---check-history checks cold starts against intact and inconsistent disposable histories.
+--check-history checks cold starts, drain after disconnect and authenticated v1 subjects.
 """
 
 import argparse
@@ -472,6 +472,27 @@ def hold_write(db, database, *, registry=False):
                 raise
 
 
+def subject_form(event, command, frame, role):
+    # These requests are signed by the target role itself. For rebind (no Root)
+    # and release, v1 takes Role from the command subject. Never normalize it.
+    subject = command['SubjectName']
+    require(frame['eventId'] == event['Id'] and frame['correlationId'] == command['CorrelationToken'] and
+            frame['role'] == event['Payload']['Role'] == subject, 'command, journal and SSE disagree on actor')
+    return {role: 'short', role + '@Chat': 'qualified'}.get(subject, 'other')
+
+
+def check_subjects(seed, forms, disconnected):
+    require(len(forms) == 1, 'inconsistent authenticated subjects across fixtures')
+    (rebind, release), = forms
+    # Match the .NET v1 reference, independently of whatever the writer stored.
+    summary = f'seed={seed} rebind={rebind} release={release} rust-disconnect={disconnected}'
+    matched = rebind == release == disconnected == 'short'
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        level = 'notice' if matched else 'error'
+        print(f'::{level} title=Agents v1 subjects::{summary}')
+    require(matched, 'expected short authenticated v1 subjects: ' + summary)
+
+
 def exercise_drain(db):
     database = 'agents_replay_' + uuid.uuid4().hex
     db.create_database(database)
@@ -525,8 +546,9 @@ def exercise_drain(db):
         frames = replay(base, db.service, cursor)
         version = log[token]['Version']
         require(frames == [dict(eventId=journal[-1]['Id'], eventType='chat.agent-deregistered.v1',
-                                occurredAt=version, version=version, product='Chat', role=role,
+                                occurredAt=version, version=version, product='Chat', role=log[token]['SubjectName'],
                                 sessionId=None, registeredAt=None, correlationId=token)], 'wrong drained event')
+        form = subject_form(journal[-1], log[token], frames[0], role)
 
     # With the first writer stopped, even a leftover test connection must prevent start.
     with hold_write(db, database):
@@ -546,6 +568,7 @@ def exercise_drain(db):
                 'restart or retry changed drained replay')
     require((projection(db), durable(db)) == (rows, saved) and
             db.psql('shared', 'SELECT count(*) FROM "Commands"."DomainEvents"') == '2', 'drained rows changed')
+    return form
 
 
 def exercise_registry_failure(db, fault):
@@ -666,6 +689,8 @@ def exercise_history(db, case):
         cursor = events[2]['Id']
         frames = replay(base, db.service, cursor)
         require([e['correlationId'] for e in frames] == tokens[3:], 'incorrect seed replay')
+        forms = tuple(subject_form(events[i], commands[tokens[i]], frames[i - 3], '@Fixture' + writes[i][0])
+                      for i in (4, 5))  # rebind A, then release B, both with a valid same-role JWT
 
     require_fixture(db, database)
     require((projection(db), durable(db)) == (rows, saved), 'writer changed the baseline on exit')
@@ -698,6 +723,7 @@ def exercise_history(db, case):
                         b'Agents startup: inconsistent history' in (db.out / 'rust.log').read_bytes(),
                         'unexpected startup error, not a history refusal')
             require((projection(db), durable(db)) == before, 'failed start changed data')
+    return forms
 
 
 def main():
@@ -724,20 +750,21 @@ def main():
     with tempfile.TemporaryDirectory(prefix="agents-replay-") as temp:
         args.out = Path(temp)
         failures = []
+        forms, disconnected = set(), None
         cases = ("registry", "reservation") if args.check_registry_failure else (None,)
         if args.check_history:
-            cases = ('missing', 'empty', 'gap', 'root', 'combined', 'empty-gap')
+            cases = ('missing', 'empty', 'gap', 'root', 'combined', 'empty-gap', 'drain')
         elif args.check_restart:
-            cases = (None, 'projection', 'drain')
+            cases = (None, 'projection')
         for fault in cases:
             db = api.Differential(args)
             try:
-                if args.check_history:
-                    exercise_history(db, fault)
+                if fault == 'drain':
+                    disconnected = exercise_drain(db)
+                elif args.check_history:
+                    forms.add(exercise_history(db, fault))
                 elif fault == 'projection':
                     exercise_projection_failure(db)
-                elif fault == 'drain':
-                    exercise_drain(db)
                 elif fault:
                     exercise_registry_failure(db, fault)
                 elif args.check_restart:
@@ -746,9 +773,7 @@ def main():
                     exercise(db)
             except Rejected as error:
                 if args.check_history and os.environ.get('GITHUB_ACTIONS') == 'true':
-                    print(f'::error title=Agents history::rejected case={fault}')
-                if fault == 'drain' and os.environ.get('GITHUB_ACTIONS') == 'true':
-                    print(f'::error title=Agents drain::rejected at line {error.__traceback__.tb_next.tb_lineno}')
+                    print(f'::error title=Agents history::rejected case={fault} line={error.__traceback__.tb_next.tb_lineno}')
                 failures.append(str(error))
             finally:
                 db.cleanup()
@@ -757,11 +782,11 @@ def main():
         summary = f'seed={args.check_history}, 4 recoveries with identical replay, 8 refusals without partial changes'
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             print('::notice title=Agents history::' + summary)
-        print('PASS Agents history: ' + summary)
-    elif args.check_restart:
-        if os.environ.get('GITHUB_ACTIONS') == 'true':
             print('::notice title=Agents drain::disconnect after commit: health=200, bindings=503, '
                   'drained before stop, occupied start refused, replay=1, retry duplicates=0')
+        check_subjects(args.check_history, forms, disconnected)
+        print('PASS Agents history: ' + summary)
+    elif args.check_restart:
         print("PASS Rust Agents: restart, bindings, reservations, registry, idempotency and cleanup")
     elif args.check_registry_failure:
         print("PASS Rust Agents: failed notification and reservation release, live bindings, retry and cleanup")
