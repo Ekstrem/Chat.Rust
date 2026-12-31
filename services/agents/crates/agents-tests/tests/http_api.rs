@@ -753,6 +753,79 @@ async fn registry_stream_live_replay_cursor_heartbeat_and_remove_match_baseline(
 
 #[tokio::test]
 #[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn authenticated_session_subject_matches_both_journals_and_sse() {
+    let (app, pool) = app(AgentsAuth::required(KEY).unwrap()).await;
+    let service = jwt("Chat", "@Messages", "service");
+    let live = stream_response(&app, Some(&service), None).await;
+    assert_eq!(live.status(), StatusCode::OK);
+    let mut stream = live.into_body();
+    let mut history = Vec::new();
+    for (product, role, session, expected) in [
+        ("Chat", "@BE", Some("first"), "@BE"),
+        ("XDiary", "@BE", Some("foreign"), "@BE@XDiary"),
+        ("Chat", "@DO", Some("other"), "@DO@Chat"),
+        ("Chat", "@BE", Some("rebound"), "@BE"),
+        ("Chat", "@BE", None, "@BE"),
+    ] {
+        let actor = jwt(product, role, "agent");
+        let token = Uuid::new_v4();
+        let (path, body) = match session {
+            Some(id) => ("/agents/register", register_body(token, "@BE", id)),
+            None => (
+                "/agents/deregister",
+                json!({"correlationToken":token,"product":"Chat","role":"@BE"}),
+            ),
+        };
+        let (status, _, _) = post(&app, path, Some(&actor), body).await;
+        assert_eq!(status, StatusCode::OK);
+        // frame_payload also compares the SSE id line with data.eventId.
+        let (id, frame) = frame_payload(&next_frame(&mut stream).await);
+        let (subject, stored): (String, String) = sqlx::query_as(
+            r#"SELECT d."SubjectName", r."Payload"->>'Role'
+               FROM "Commands"."DomainEvents" d JOIN "ReadModel"."registry_events" r
+               ON r."Payload"->>'CorrelationId' = d."CorrelationToken"::text
+               WHERE d."CorrelationToken" = $1 AND d."Id" = $2
+                 AND r."Id"::text = $3 AND r."Payload"->>'EventId' = r."Id"::text"#,
+        )
+        .bind(token)
+        .bind(agent_id("Chat", "@BE"))
+        .bind(&id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(subject, expected);
+        assert_eq!(stored, subject);
+        assert_eq!(frame["role"], stored);
+        assert_eq!(frame["product"], "Chat");
+        assert_eq!(frame["correlationId"], token.to_string());
+        wait_current(&app, &service, "@BE", session).await;
+        history.push((id, frame));
+    }
+    drop(stream);
+    assert_eq!(event_count(&pool).await, 5);
+    wait_registry_count(&pool, 5).await;
+
+    // All writes have completed. Every cursor must replay exactly the remaining
+    // live frames, including a zero-length suffix after the final release.
+    for (index, (cursor, _)) in history.iter().enumerate() {
+        let replay = stream_response(&app, Some(&service), Some(cursor)).await;
+        assert_eq!(replay.status(), StatusCode::OK);
+        let mut body = replay.into_body();
+        for expected in &history[index + 1..] {
+            let actual = frame_payload(&next_frame(&mut body).await);
+            assert_eq!(&actual, expected);
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), body.frame())
+                .await
+                .is_err(),
+            "unexpected extra frame or closed stream after cursor {index}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
 async fn mixed_registry_replays_both_cursor_formats_and_keeps_camel_case_sse() {
     let (app, pool) = app(AgentsAuth::required(KEY).unwrap()).await;
     let service = jwt("Chat", "@Messages", "service");

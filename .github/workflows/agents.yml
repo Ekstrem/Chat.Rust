@@ -17,7 +17,7 @@ on:
       - .github/workflows/native-oci.yml
       - .github/workflows/publish-oci.yml
   pull_request:
-    branches: [main]
+    branches: [main, do/agents-delivery-proof]
     paths:
       - services/agents/**
       - tools/compare_agents.py
@@ -255,6 +255,54 @@ jobs:
             *) exit 1 ;;
           esac
           python3 -B tools/check_agents_replay.py --isolated-runner --check-history "${seed[@]}" \
+            --rust "$RUNNER_TEMP/release/agents-api" --pg-bin "$(pg_config --bindir)"
+      # Only after both the .NET reference and the new writer's v1 format passed.
+      # The historical process is test input, not a second candidate or an image.
+      - name: Fetch the previous Agents writer
+        if: matrix.arch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/Chat.Rust
+          ref: e33ee754e32d74b27e65c4f9b281d0e26a1ebb15
+          path: previous/Chat.Rust
+          sparse-checkout: services/agents
+          persist-credentials: false
+      - name: Fetch its matching historical DTF dependency
+        if: matrix.arch == 'amd64'
+        uses: actions/checkout@v4
+        with:
+          repository: Ekstrem/DigiTFactory.Rust.Libraries
+          ref: 53c806b236cda8874f72b644e75410f6c986dc13
+          path: previous/DigiTFactory.Rust.Libraries
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        if: matrix.arch == 'amd64'
+      - name: Build only the pinned previous writer for test input
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 10
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          set -euo pipefail
+          test "$(git -C previous/Chat.Rust rev-parse HEAD)" = e33ee754e32d74b27e65c4f9b281d0e26a1ebb15
+          test "$(git -C previous/Chat.Rust rev-parse HEAD:services/agents)" = ba12bc36ad09c5e530ca1ed9d32872921f796d17
+          test "$(git -C previous/DigiTFactory.Rust.Libraries rev-parse HEAD)" = 53c806b236cda8874f72b644e75410f6c986dc13
+          for repo in previous/Chat.Rust previous/DigiTFactory.Rust.Libraries; do
+            changes=$(git -C "$repo" status --porcelain)
+            test -z "$changes"
+          done
+          cargo build --manifest-path previous/Chat.Rust/services/agents/Cargo.toml --locked \
+            --target-dir "$RUNNER_TEMP/agents-prior" -p agents-api --bin agents-api
+      - name: Verify mixed v1 history and old retries through rollback and restart
+        if: matrix.arch == 'amd64'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          test "$(git -C dotnet-chat rev-parse HEAD)" = af970aeb3aaa2ea550213a4a21487460711341fb
+          (cd "$RUNNER_TEMP/release" && sha256sum --check agents-api.sha256)
+          python3 -B tools/check_agents_replay.py --isolated-runner --dotnet "$REFERENCE_DLL" \
+            --legacy-rust "$RUNNER_TEMP/agents-prior/debug/agents-api" \
             --rust "$RUNNER_TEMP/release/agents-api" --pg-bin "$(pg_config --bindir)"
       - uses: actions/upload-artifact@v4
         if: matrix.arch == 'amd64'

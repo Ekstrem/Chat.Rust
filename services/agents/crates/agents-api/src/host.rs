@@ -241,7 +241,8 @@ async fn register(
         Ok(value) => value,
         Err(error) => return bad_request_text(&error.body_text()),
     };
-    let subject_name = open_subject(&state, &headers);
+    let actor = state.auth.identify(&headers);
+    let subject_name = open_subject(actor, &request.product, &request.role);
     execute(
         &state,
         AgentCommand::Register(RegisterCommand {
@@ -265,7 +266,8 @@ async fn deregister(
         Ok(value) => value,
         Err(error) => return bad_request_text(&error.body_text()),
     };
-    let subject_name = open_subject(&state, &headers);
+    let actor = state.auth.identify(&headers);
+    let subject_name = open_subject(actor, &request.product, &request.role);
     execute(
         &state,
         AgentCommand::Deregister(DeregisterCommand {
@@ -419,12 +421,18 @@ async fn session_bindings(
     }
 }
 
-fn open_subject(state: &AppState, headers: &HeaderMap) -> String {
-    state
-        .auth
-        .identify(headers)
-        .map(|identity| identity.actor())
-        .unwrap_or_default()
+fn open_subject(identity: Option<crate::AgentsIdentity>, product: &str, role: &str) -> String {
+    let Some(identity) = identity else {
+        return String::new();
+    };
+    // v1 rebind and release copy SubjectName into the registry. Only a role
+    // acting for itself can be written unqualified in the target product.
+    let same_target = identity.product == product && identity.role == role;
+    if same_target && !identity.bypass && !identity.is_service {
+        identity.role
+    } else {
+        identity.actor()
+    }
 }
 
 async fn execute(state: &AppState, command: AgentCommand) -> Response {
@@ -465,4 +473,32 @@ fn bad_request_text(message: &str) -> Response {
 fn internal(error: impl std::fmt::Display) -> Response {
     tracing::error!(%error, "Agents request failed");
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::open_subject;
+    use crate::AgentsIdentity;
+
+    #[test]
+    fn open_subject_only_shortens_the_exact_role_in_its_own_product() {
+        let mut id = AgentsIdentity {
+            role: "@BE".into(),
+            product: "Chat".into(),
+            is_service: false,
+            bypass: false,
+        };
+        let subject = |product, role| open_subject(Some(id.clone()), product, role);
+        assert_eq!(subject("Chat", "@BE"), "@BE");
+        assert_eq!(subject("Chat", "@DO"), "@BE@Chat");
+        assert_eq!(subject("Chat", "@be"), "@BE@Chat");
+        assert_eq!(subject("Other", "@BE"), "@BE@Chat");
+        assert_eq!(id.actor(), "@BE@Chat");
+        id.is_service = true;
+        assert_eq!(open_subject(Some(id.clone()), "Chat", "@BE"), "@BE@Chat");
+        id.is_service = false;
+        id.bypass = true;
+        assert_eq!(open_subject(Some(id), "Chat", "@BE"), "@LM@Chat");
+        assert_eq!(open_subject(None, "Chat", "@BE"), "");
+    }
 }
