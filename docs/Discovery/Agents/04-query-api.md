@@ -58,9 +58,10 @@ Frame: `id: <RegistryEventEntry.Id Guid>`, `event: chat.agent-registered.v1|chat
 
 **Baseline gaps:** subscription создаётся до replay, поэтому одно событие может прийти в replay и live; endpoint не дедуплицирует. Hub in-process, bounded 256, переполнение закрывает subscriber. Remove не публикуется. Crash/recovery gaps описаны в [05-materialized-views.md](05-materialized-views.md).
 
-## `/hc` и `/metrics`
+## Проверки состояния и `/metrics`
 
 - `GET /hc` → 200 body `ok`; anonymous допускается. Это liveness без PostgreSQL readiness check.
+- В Rust `GET /health` → 200 `{"status":"ok"}` без обращения к БД. `GET /health/deep` проверяет `postgres_command` и `postgres_read` без токена: 200 `ok` или 503 `degraded`. Это доступность пулов, не проверка полноты SSE. При [отказе до открытия HTTP](STARTUP.md) недоступны оба маршрута.
 - `GET /metrics` → анонимный Prometheus scrape. Rust отдаёт `agents_service_info{service="agents",service_name="agents"}`, длительность HTTP-запросов, процессорное время и память процесса. Метрики среды выполнения исходного сервиса и счётчик SSE сервиса Messages в этот набор не входят.
 
 ## Dev-only gRPC CurrentSession

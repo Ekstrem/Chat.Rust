@@ -1,5 +1,5 @@
 use agents_api::{
-    build_app, build_services_with_mode,
+    build_postgres_host_with_mode,
     grpc::{pilot_port_from_env, serve_grpc},
     AgentsAuth,
 };
@@ -16,8 +16,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sqlx::PgPool::connect(&command_url),
         sqlx::PgPool::connect(&read_url)
     )?;
-    let services = build_services_with_mode(command_pool, read_pool, contract_mode).await?;
-    let app = build_app(services.clone(), auth.clone())?;
+    let (app, services) =
+        build_postgres_host_with_mode(command_pool, read_pool, auth.clone(), contract_mode).await?;
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     if let Some(grpc_port) = grpc_port {

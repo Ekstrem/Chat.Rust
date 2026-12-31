@@ -46,13 +46,25 @@ pub async fn build_postgres_app_with_mode(
     auth: AgentsAuth,
     mode: AgentsContractMode,
 ) -> Result<Router, RepositoryError> {
+    let (app, _) = build_postgres_host_with_mode(command_pool, read_pool, auth, mode).await?;
+    Ok(app)
+}
+
+/// Build the HTTP router and share its initialized services with the optional gRPC server.
+pub async fn build_postgres_host_with_mode(
+    command_pool: sqlx::PgPool,
+    read_pool: sqlx::PgPool,
+    auth: AgentsAuth,
+    mode: AgentsContractMode,
+) -> Result<(Router, AgentServices), RepositoryError> {
     // Deep health keeps its own handles; the store takes the pools themselves.
     let deep = DeepHealth::default()
         .postgres("postgres_command", command_pool.clone())
         .postgres("postgres_read", read_pool.clone())
         .router();
     let services = build_services_with_mode(command_pool, read_pool, mode).await?;
-    build_app(services, auth).map(|router| router.merge(deep))
+    let app = build_app(services.clone(), auth)?.merge(deep);
+    Ok((app, services))
 }
 
 pub async fn build_services(

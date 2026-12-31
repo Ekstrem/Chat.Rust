@@ -15,6 +15,9 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "startup/consistency.rs"]
+mod startup;
+
 const KEY: &str = "agents-resilience-fixture-key-32-bytes";
 
 async fn database_url() -> String {
