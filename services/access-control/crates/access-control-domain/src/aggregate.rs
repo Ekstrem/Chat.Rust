@@ -101,6 +101,44 @@ impl Aggregate {
         Self { model }
     }
 
+    /// Offline owner decision only. The caller must prove *absence* in raw
+    /// history and the approved preimage: a deserialized zero is not proof.
+    pub fn preserve_legacy_grants(
+        &self,
+        command: &CommandToAggregate,
+        write: &[usize],
+        read: &[usize],
+    ) -> Option<AgentAccessResult> {
+        let (version, version_rule) = self.version(command);
+        let mut candidate = self.model.clone();
+        for (targets, indices) in [
+            (&mut candidate.write_access.targets, write),
+            (&mut candidate.read_access.targets, read),
+        ] {
+            for &index in indices {
+                let target = targets.get_mut(index)?;
+                if target.expires_at != 0 || target.revoked_at.is_some() {
+                    return None;
+                }
+                // 2027-02-01 00:00 Moscow, exclusive. Never relative to startup.
+                target.expires_at = 1_801_429_200_000;
+            }
+        }
+        candidate.version = version;
+        candidate.command_name = command.command_name.clone();
+        candidate.subject_name = command.subject_name.clone();
+        candidate.correlation_token = command.correlation_token;
+        Some(
+            AggregateOperation::<AccessControl>::commit(&self.model, candidate)
+                .validate_command::<AgentAccessRootValidator>()
+                .validate_command::<OwnerAuthorizationValidator>()
+                .validate_command::<AccessGrantExpiryValidator>()
+                .validate_command::<AccessTargetsValidator>()
+                .with_command_validator(version_rule)
+                .without_state_assertions(),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn grant_candidate(
         &self,

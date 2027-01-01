@@ -459,3 +459,107 @@ async fn delegation_manager_and_ac2_statuses_match_baseline() {
         StatusCode::NOT_FOUND
     );
 }
+
+async fn seed_verdict_row(pool: &PgPool, targets: Value, delegations: Value) {
+    // Seed the migrated MV directly: commands reject already-expired grants.
+    sqlx::query(
+        r#"INSERT INTO "ReadModel"."agent_access"
+        ("Id","Product","Role","WriteTargets","ReadTargets","Delegations","Managers","Version")
+        VALUES ($1,'Chat','@BE',$2,$2,$3,'[]',$4)"#,
+    )
+    .bind(agent_access_id("Chat", "@BE"))
+    .bind(targets)
+    .bind(delegations)
+    .bind(chrono::Utc::now().timestamp_millis())
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn http_verdict_clock_bounds_grants_and_delegations() {
+    let (app, pool) = app().await;
+    let reader = jwt("Chat", "@BE", "agent");
+    let now = chrono::Utc::now().timestamp_millis();
+    let expired = now - 60_000;
+    let future = now + 3_600_000;
+    let targets = json!([
+        {"target":"Expired", "grantedAt":expired - 60_000, "expiresAt":expired},
+        {"target":"Live", "grantedAt":now, "expiresAt":future}
+    ]);
+    let delegations = json!([{
+        "delegator":"@AR@XDiary", "topicKind":1, "topicId":"A-1",
+        "topicProduct":"XDiary", "expiresAt":expired
+    }]);
+    seed_verdict_row(&pool, targets, delegations).await;
+
+    for operation in ["can-read", "can-write"] {
+        let base = format!("/access/{operation}?product=Chat&role=%40BE&target=");
+        for requested in [None, Some(0), Some(expired - 1), Some(-1)] {
+            let suffix = requested.map(|n| format!("&now={n}")).unwrap_or_default();
+            for (target, reason) in [
+                ("Expired", "право истекло"),
+                (
+                    "%40AR%40XDiary&topicKind=1&topicId=A-1&topicProduct=XDiary",
+                    "делегация истекла",
+                ),
+            ] {
+                let uri = format!("{base}{target}{suffix}");
+                let (status, body, _) = get(&app, &uri, Some(&reader)).await;
+                assert_eq!(status, StatusCode::OK, "{uri}");
+                assert_eq!(body["allowed"], false, "{uri}");
+                assert_eq!(body["reason"], reason, "{uri}");
+            }
+        }
+        for (requested, allowed) in [(future - 1, true), (future, false)] {
+            let uri = format!("{base}Live&now={requested}");
+            let (status, body, _) = get(&app, &uri, Some(&reader)).await;
+            assert_eq!(status, StatusCode::OK, "{uri}");
+            assert_eq!(body["allowed"], allowed, "{uri}");
+            if !allowed {
+                assert_eq!(body["reason"], "право истекло", "{uri}");
+            }
+        }
+    }
+    pool.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn future_now_cannot_bypass_throttle_via_product_or_delegation() {
+    let (app, pool) = app().await;
+    let reader = jwt("Chat", "@BE", "agent");
+    let now = chrono::Utc::now().timestamp_millis();
+    let future = now + 3_600_000;
+    let targets = json!([
+        {"target":"XDiary", "grantedAt":now, "expiresAt":future + 1},
+        {"target":"@TE@XDiary", "grantedAt":now, "expiresAt":future,
+         "throttle":{"maxPerHour":1,"maxPerWindow":1,"windowMs":1000,"escalationRole":"@LM"}}
+    ]);
+    let delegations = json!([{
+        "delegator":"@TE@XDiary", "topicKind":1, "topicId":"A-1",
+        "topicProduct":"XDiary", "expiresAt":future + 1
+    }]);
+    seed_verdict_row(&pool, targets, delegations).await;
+
+    // At `future` the exact grant expires, leaving a product write or topic read.
+    for (operation, topic) in [
+        ("can-write", ""),
+        ("can-read", "&topicKind=1&topicId=A-1&topicProduct=XDiary"),
+    ] {
+        let uri = format!(
+            "/access/{operation}?product=Chat&role=%40BE&target=%40TE%40XDiary{topic}&now={future}"
+        );
+        let control = get(&app, &uri, Some(&reader)).await;
+        assert_eq!(control.0, StatusCode::OK, "{uri}");
+        assert_eq!(control.1["allowed"], true, "{uri}");
+        let uri = format!("{uri}&currentHourCount=1");
+        let (status, body, _) = get(&app, &uri, Some(&reader)).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert_eq!(body["allowed"], false, "{uri}");
+        assert_eq!(body["reason"], "превышен лимит цели (throttle)", "{uri}");
+        assert_eq!(body["escalationRole"], "@LM", "{uri}");
+    }
+    pool.close().await;
+}

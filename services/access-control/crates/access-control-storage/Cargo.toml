@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "preserve-legacy-grants"
+path = "src/preserve_legacy_grants.rs"
+
 [dependencies]
 access-control-application = { path = "../access-control-application" }
 access-control-domain = { path = "../access-control-domain" }

@@ -13,6 +13,7 @@ use access_control_api::{
     },
     AccessAuth,
 };
+use access_control_internal_contracts::agent_access_id;
 use axum::{
     body::Body,
     http::{header, Request as HttpRequest, StatusCode},
@@ -203,4 +204,75 @@ async fn grpc_http_parity_and_caller_errors_use_real_tonic_transport() {
     );
 
     server.abort();
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated disposable PostgreSQL in DTF_TEST_POSTGRES"]
+async fn grpc_verdict_clock_bounds_grants() {
+    let url = database_url().await;
+    let pool = PgPool::connect(&url).await.unwrap();
+    let services = build_services(pool.clone(), pool.clone()).await.unwrap();
+    let now = chrono::Utc::now().timestamp_millis();
+    let expired = now - 60_000;
+    let future = now + 3_600_000;
+    let targets = json!([
+        {"target":"Expired", "grantedAt":expired - 60_000, "expiresAt":expired},
+        {"target":"Live", "grantedAt":now, "expiresAt":future}
+    ]);
+    sqlx::query(
+        r#"INSERT INTO "ReadModel"."agent_access"
+        ("Id","Product","Role","WriteTargets","ReadTargets","Delegations","Managers","Version")
+        VALUES ($1,'Chat','@BE',$2,$2,'[]','[]',$3)"#,
+    )
+    .bind(agent_access_id("Chat", "@BE"))
+    .bind(targets)
+    .bind(now)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(serve_grpc(
+        listener,
+        services,
+        AccessAuth::required(KEY).unwrap(),
+    ));
+    let mut client = client(port).await;
+    let service = jwt("Chat", "@service", "service");
+    for write in [false, true] {
+        // Proto3 scalar `now` has no presence: omitted and explicit zero encode alike.
+        for (target, requested, allowed) in [
+            ("Expired", None, false),
+            ("Expired", Some(0), false),
+            ("Expired", Some(expired - 1), false),
+            ("Expired", Some(-1), false),
+            ("Live", None, true),
+            ("Live", Some(future - 1), true),
+            ("Live", Some(future), false),
+        ] {
+            let mut input = verdict("Chat", "@BE", target);
+            if let Some(now) = requested {
+                input.now = now;
+            }
+            let mut request = Request::new(input);
+            request
+                .metadata_mut()
+                .insert("authorization", bearer(&service));
+            let reply = if write {
+                client.can_write(request).await
+            } else {
+                client.can_read(request).await
+            }
+            .unwrap()
+            .into_inner();
+            let case = format!("write={write} target={target} now={requested:?}");
+            assert_eq!(reply.allowed, Some(allowed), "{case}");
+            if !allowed {
+                assert_eq!(reply.reason.as_deref(), Some("право истекло"), "{case}");
+            }
+        }
+    }
+    server.abort();
+    pool.close().await;
 }

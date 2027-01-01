@@ -60,23 +60,41 @@ impl PostgresAccessReadStore {
     }
 
     pub async fn list(&self) -> Result<Vec<AgentAccessReadModel>, RepositoryError> {
-        let rows = sqlx::query(&format!("{SELECT_ACCESS} ORDER BY \"Product\", \"Role\""))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|error| map_sqlx_error("list AgentAccess", error))?;
-        rows.into_iter().map(decode_agent_access).collect()
+        list_access(&self.pool).await
     }
 
     pub async fn list_audit(&self) -> Result<Vec<DelegationAuditReadModel>, RepositoryError> {
-        let rows = sqlx::query(
-            r#"SELECT "Id", "At", "Actor", "Action", "Delegation"
-            FROM "ReadModel"."delegation_audit" ORDER BY "At", "Id""#,
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|error| map_sqlx_error("list delegation audit", error))?;
-        rows.into_iter().map(decode_audit).collect()
+        list_audit(&self.pool).await
     }
+}
+
+pub(crate) async fn list_access<'e, E>(
+    executor: E,
+) -> Result<Vec<AgentAccessReadModel>, RepositoryError>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let rows = sqlx::query(&format!("{SELECT_ACCESS} ORDER BY \"Product\", \"Role\""))
+        .fetch_all(executor)
+        .await
+        .map_err(|error| map_sqlx_error("list AgentAccess", error))?;
+    rows.into_iter().map(decode_agent_access).collect()
+}
+
+pub(crate) async fn list_audit<'e, E>(
+    executor: E,
+) -> Result<Vec<DelegationAuditReadModel>, RepositoryError>
+where
+    E: sqlx::Executor<'e, Database = Postgres>,
+{
+    let rows = sqlx::query(
+        r#"SELECT "Id", "At", "Actor", "Action", "Delegation"
+        FROM "ReadModel"."delegation_audit" ORDER BY "At", "Id""#,
+    )
+    .fetch_all(executor)
+    .await
+    .map_err(|error| map_sqlx_error("list delegation audit", error))?;
+    rows.into_iter().map(decode_audit).collect()
 }
 
 pub(crate) async fn load_agent_access_by_id<'e, E>(
@@ -146,25 +164,6 @@ where
     .await
     .map_err(|error| map_sqlx_error("append delegation audit", error))?;
     Ok(())
-}
-
-pub(crate) async fn clear_projections(pool: &PgPool) -> Result<(), RepositoryError> {
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| map_sqlx_error("begin AccessControl rebuild cleanup", error))?;
-    sqlx::query(r#"DELETE FROM "ReadModel"."delegation_audit""#)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| map_sqlx_error("clear delegation audit", error))?;
-    sqlx::query(r#"DELETE FROM "ReadModel"."agent_access""#)
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| map_sqlx_error("clear AgentAccess", error))?;
-    transaction
-        .commit()
-        .await
-        .map_err(|error| map_sqlx_error("commit AccessControl rebuild cleanup", error))
 }
 
 fn decode_agent_access(

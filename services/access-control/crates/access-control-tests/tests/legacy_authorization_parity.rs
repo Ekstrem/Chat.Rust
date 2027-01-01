@@ -441,7 +441,7 @@ async fn seed_legacy_write_without_expiry(url: &str) {
     sqlx::query(
         r#"INSERT INTO "ReadModel"."agent_access"
         ("Id","Product","Role","WriteTargets","ReadTargets","Delegations","Managers","Version")
-        VALUES ($1,'Chat','@BE',$2::jsonb,'[]'::jsonb,'[]'::jsonb,'[]'::jsonb,$3)"#,
+        VALUES ($1,'Chat','@BE',$2::jsonb,'[]'::jsonb,'[]'::jsonb,'["@EX","@LM"]'::jsonb,$3)"#,
     )
     .bind(id)
     .bind(

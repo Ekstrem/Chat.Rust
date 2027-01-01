@@ -108,10 +108,28 @@ impl AccessControlQueries {
             .repository
             .by_subject(input.product, input.role)
             .await?;
-        Ok(evaluate_verdict(
-            access.as_ref(),
-            VerdictInput { write, ..input },
-        ))
+        let server_now = unix_ms();
+        let input = VerdictInput {
+            write,
+            now: server_now.max(input.now),
+            ..input
+        };
+        let verdict = evaluate_verdict(access.as_ref(), input);
+        if input.now > server_now && verdict.allowed {
+            // A future time can skip a throttled grant in favor of a longer-lived
+            // product grant or delegation. Preserve a current deny on the same MV.
+            let current = evaluate_verdict(
+                access.as_ref(),
+                VerdictInput {
+                    now: server_now,
+                    ..input
+                },
+            );
+            if !current.allowed {
+                return Ok(current);
+            }
+        }
+        Ok(verdict)
     }
 }
 
