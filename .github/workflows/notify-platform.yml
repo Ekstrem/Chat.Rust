@@ -1,0 +1,84 @@
+# Push-модель платформы ExInfra (01.01.2027, решение владельца: «домашний кластер должен вызываться», «никаких ручных выкладок»).
+#
+# После ЗЕЛЁНОГО CI на main — дёргает GitLab pipeline trigger платформы с CHAT_PUSH_SHA. Дальше без человека:
+#   conveyor (проверит GitHub check-runs по SHA → соберёт arm64 → overlays/test) → test → promoter → stage
+#   → promoter stage→prod (автозаявка + promote-to-prod APPLY; soak 10 мин).
+#
+# Секрет в GitHub: EXINFRA_TRIGGER_TOKEN — токен pipeline trigger `chat-push` (выдаёт платформа ExInfra;
+# лежит в Secret platform/chat-push-trigger-token на k3s-server).
+name: notify-platform
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: notify-platform-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  # Ждём, пока ВСЕ остальные workflow на этом SHA завершатся успехом (verify, differential, image, ghcr…).
+  wait-ci:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      # Чтение списка check-runs: с пустым токеном (permissions: {}) API отвечает 403.
+      checks: read
+    steps:
+      - name: Ждать check-runs по SHA (все completed + success/skipped)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          RUN: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Собственный check-run этой задачи до её завершения имеет статус in_progress.
+          # Без исключения своего запуска (по RUN) ожидание никогда не закончится.
+          mine='[.check_runs[] | select(((.details_url // .html_url // "") | contains("/actions/runs/" + $run + "/")) | not)]'
+          errors=0
+          for i in $(seq 1 120); do
+            out=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/commits/$SHA/check-runs?per_page=100")
+            if ! echo "$out" | jq -e '.check_runs' >/dev/null 2>&1; then
+              errors=$((errors + 1))
+              echo "GitHub API без списка check-runs ($errors): $(echo "$out" | jq -r '.message // "нет ответа"')"
+              [ "$errors" -lt 10 ] || { echo "GitHub API недоступен"; exit 1; }
+              sleep 30; continue
+            fi
+            errors=0
+            total=$(echo "$out" | jq --arg run "$RUN" "$mine | length")
+            [ "$total" -ge 1 ] || { echo "check-runs: 0, ждём"; sleep 30; continue; }
+            not_done=$(echo "$out" | jq --arg run "$RUN" "$mine | map(select(.status != \"completed\")) | length")
+            bad=$(echo "$out" | jq -r --arg run "$RUN" "$mine | map(select(.conclusion != \"success\" and .conclusion != \"skipped\" and .conclusion != \"neutral\")) | map(.name) | join(\", \")")
+            if [ "$not_done" -eq 0 ]; then
+              if [ -n "$bad" ]; then echo "CI не зелёный: $bad — платформу НЕ вызываем"; exit 1; fi
+              echo "check-runs: $total/$total success"; exit 0
+            fi
+            echo "check-runs: $not_done ещё идут"; sleep 30
+          done
+          echo "таймаут ожидания check-runs"; exit 1
+
+  notify:
+    needs: wait-ci
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Вызвать pipeline trigger ExInfra (CHAT_PUSH_SHA)
+        env:
+          T: ${{ secrets.EXINFRA_TRIGGER_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [ -n "$T" ] || { echo "НЕТ секрета EXINFRA_TRIGGER_TOKEN — запросить у платформы ExInfra"; exit 1; }
+          # GitLab 19.5 принимает переменные триггера ТОЛЬКО плоскими: variables[KEY]=VALUE (JSON-массив → 400).
+          code=$(curl -sS -o /tmp/trig.json -w '%{http_code}' -X POST \
+            "https://v.lim-rel.ru/git-lab/api/v4/projects/1/trigger/pipeline" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            --data-urlencode "token=$T" --data-urlencode "ref=main" \
+            --data-urlencode "variables[CHAT_PUSH_SHA]=$SHA")
+          echo "HTTP $code"; cat /tmp/trig.json; echo
+          [ "$code" = "201" ] || { echo "trigger не запущен"; exit 1; }
+          echo "pipeline: $(jq -r '.id' /tmp/trig.json) — дальше платформа сама (conveyor → test → stage → prod)"
